@@ -424,24 +424,13 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         if (key === STORAGE_KEYS.DOKUMENTASI && Array.isArray(data)) {
           const lightweightDok = (data as DokumentasiKegiatan[]).map((d) => ({
             ...d,
-            foto_kegiatan: d.foto_kegiatan.map((f) => ({
+            foto_urls: (d.foto_urls || []).map((u) => (u && u.startsWith("data:") ? "" : u)),
+            foto_items: (d.foto_items || []).map((f) => ({
               ...f,
               url: f.url && f.url.startsWith("data:") ? "" : f.url,
             })),
           }));
           localStorage.setItem(key, JSON.stringify(lightweightDok));
-          return;
-        }
-
-        if (key === STORAGE_KEYS.NOTULEN && Array.isArray(data)) {
-          const lightweightNotulen = (data as NotulenRapat[]).map((n) => ({
-            ...n,
-            lampiran: (n.lampiran || []).map((l) => ({
-              ...l,
-              url: l.url && l.url.startsWith("data:") ? "" : l.url,
-            })),
-          }));
-          localStorage.setItem(key, JSON.stringify(lightweightNotulen));
           return;
         }
 
@@ -454,7 +443,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
           localStorage.removeItem(STORAGE_KEYS.NOTULEN);
           localStorage.removeItem(STORAGE_KEYS.ACTION_REPORTS);
           // Retry write for the requested key
-          if (key !== STORAGE_KEYS.DOKUMENTASI && key !== STORAGE_KEYS.NOTULEN) {
+          if (key !== STORAGE_KEYS.DOKUMENTASI) {
             localStorage.setItem(key, JSON.stringify(data));
           }
         } catch {
@@ -776,7 +765,8 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
             const parsedDok = JSON.parse(storedDok);
             const trimmedDok = (Array.isArray(parsedDok) ? parsedDok : []).map((d: any) => ({
               ...d,
-              foto_kegiatan: (d.foto_kegiatan || []).map((f: any) => ({
+              foto_urls: (d.foto_urls || []).map((u: string) => (u && u.startsWith("data:") ? "" : u)),
+              foto_items: (d.foto_items || []).map((f: any) => ({
                 ...f,
                 url: f.url && f.url.startsWith("data:") ? "" : f.url,
               })),
