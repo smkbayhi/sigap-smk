@@ -352,10 +352,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             });
 
             const mergedUsers = [...cloudMapped, ...localOnly];
-            setUsers(mergedUsers);
-            if (typeof window !== "undefined") {
-              localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(mergedUsers));
-            }
+            saveUsersState(mergedUsers);
           }
         });
     }
@@ -364,7 +361,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const saveUsersState = (updatedList: User[]) => {
     setUsers(updatedList);
     if (typeof window !== "undefined") {
-      localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(updatedList));
+      try {
+        localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(updatedList));
+      } catch (err) {
+        console.warn("Storage quota exceeded on saving users, freeing non-essential storage...", err);
+        try {
+          // Free up heavy non-critical localStorage caches that are safely backed up in IndexedDB / Supabase
+          localStorage.removeItem("sigap_smk_dokumentasi");
+          localStorage.removeItem("sigap_smk_notulen");
+          localStorage.removeItem("sigap_smk_action_reports");
+          // Retry saving
+          localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(updatedList));
+        } catch (retryErr) {
+          console.warn("Still exceeded quota, stripping heavy base64 URLs from local users cache:", retryErr);
+          try {
+            // Strip heavy data URLs (ttd, stempel, large avatars) from local storage copy only
+            const lightweightUsers = updatedList.map((u) => ({
+              ...u,
+              ttd_url: u.ttd_url && u.ttd_url.length > 500 ? undefined : u.ttd_url,
+              stempel_url: u.stempel_url && u.stempel_url.length > 500 ? undefined : u.stempel_url,
+            }));
+            localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(lightweightUsers));
+          } catch (finalErr) {
+            console.error("Critical: Unable to save users to localStorage, keeping in-memory state:", finalErr);
+          }
+        }
+      }
     }
   };
 
@@ -512,10 +534,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             const cloudFound = findMatch(freshMapped);
             if (cloudFound) {
               found = cloudFound;
-              setUsers(freshMapped);
-              if (typeof window !== "undefined") {
-                localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(freshMapped));
-              }
+              saveUsersState(freshMapped);
             }
           }
         } catch (fetchErr) {
