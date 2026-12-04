@@ -28,9 +28,15 @@ import {
   Eye,
   RefreshCw,
   Cloud,
+  Printer,
+  FileText,
+  Columns,
+  Square,
 } from "lucide-react";
 import { formatIndonesianDate } from "@/lib/utils";
-import { DokumentasiKegiatan, KategoriDokumentasi } from "@/lib/database.types";
+import { DokumentasiKegiatan, KategoriDokumentasi, SchoolSettings } from "@/lib/database.types";
+import { OfficialKopSurat } from "@/components/kop-surat/OfficialKopSurat";
+import { TTD_KEPSEK_DATA_URL, STEMPEL_SEKOLAH_DATA_URL } from "@/lib/seedData";
 
 const KATEGORI_OPTIONS: { id: KategoriDokumentasi | "all"; label: string; badgeClass: string }[] = [
   { id: "all", label: "Semua Kategori", badgeClass: "bg-slate-100 text-slate-800 border-slate-300" },
@@ -89,9 +95,215 @@ async function compressImageFile(file: File, maxDimension = 960, quality = 0.65)
   });
 }
 
+interface LampiranSheetProps {
+  album: DokumentasiKegiatan;
+  schoolSettings?: SchoolSettings;
+  columns: 1 | 2;
+  includeKepsekTtd: boolean;
+  includeDeskripsi: boolean;
+}
+
+function LampiranDokumentasiSheet({
+  album,
+  schoolSettings,
+  columns,
+  includeKepsekTtd,
+  includeDeskripsi,
+}: LampiranSheetProps) {
+  const categoryLabel = getCategoryBadge(album.kategori).label;
+  const formattedTanggal = formatIndonesianDate(album.tanggal_kegiatan);
+
+  const rawStempel = schoolSettings?.stempelUrl || STEMPEL_SEKOLAH_DATA_URL;
+  const stempel = rawStempel.startsWith("data:image/svg+xml;utf8,")
+    ? rawStempel.replace(";utf8,", ";charset=utf-8,")
+    : rawStempel;
+
+  const rawTtd = schoolSettings?.ttdKepsekUrl;
+  const ttdKepsek = !rawTtd || rawTtd.startsWith("data:image/svg+xml") ? TTD_KEPSEK_DATA_URL : rawTtd;
+  const namaKepsek = schoolSettings?.namaKepsek || "Mokhamat Ekhsan, S.Kom";
+  const niyKepsek = schoolSettings?.niyKepsek || "14215094";
+
+  const useSingleColumn = columns === 1 || album.foto_urls.length <= 1;
+
+  return (
+    <div
+      className="bg-white text-black leading-relaxed"
+      style={{ fontFamily: '"Times New Roman", Times, "Nimbus Roman No9 L", Georgia, serif' }}
+    >
+      {/* Official Kop Surat */}
+      <OfficialKopSurat />
+
+      {/* Document Title */}
+      <div className="text-center my-5">
+        <h1 className="text-base sm:text-[14pt] font-bold uppercase tracking-wider underline decoration-1 underline-offset-4">
+          LAMPIRAN DOKUMENTASI FOTO KEGIATAN
+        </h1>
+        <p className="text-[11pt] font-bold uppercase mt-1 tracking-wide">
+          {album.judul_kegiatan}
+        </p>
+      </div>
+
+      {/* Activity Identity Table */}
+      <div className="mb-5 text-[10.5pt] border border-black rounded-sm p-3 bg-slate-50/40 break-inside-avoid">
+        <table className="w-full text-left border-collapse">
+          <tbody>
+            <tr>
+              <td className="w-44 py-0.5 font-bold align-top">Nama / Judul Kegiatan</td>
+              <td className="w-4 py-0.5 align-top">:</td>
+              <td className="py-0.5 align-top font-bold">{album.judul_kegiatan}</td>
+            </tr>
+            <tr>
+              <td className="py-0.5 font-bold align-top">Kategori Kegiatan</td>
+              <td className="py-0.5 align-top">:</td>
+              <td className="py-0.5 align-top">{categoryLabel}</td>
+            </tr>
+            <tr>
+              <td className="py-0.5 font-bold align-top">Hari / Tanggal</td>
+              <td className="py-0.5 align-top">:</td>
+              <td className="py-0.5 align-top">{formattedTanggal}</td>
+            </tr>
+            {album.waktu_kegiatan && (
+              <tr>
+                <td className="py-0.5 font-bold align-top">Waktu Pelaksanaan</td>
+                <td className="py-0.5 align-top">:</td>
+                <td className="py-0.5 align-top">{album.waktu_kegiatan}</td>
+              </tr>
+            )}
+            <tr>
+              <td className="py-0.5 font-bold align-top">Lokasi / Tempat</td>
+              <td className="py-0.5 align-top">:</td>
+              <td className="py-0.5 align-top">{album.lokasi || "SMK Bayt Al-Hikmah Pasuruan"}</td>
+            </tr>
+            <tr>
+              <td className="py-0.5 font-bold align-top">Petugas Dokumentasi</td>
+              <td className="py-0.5 align-top">:</td>
+              <td className="py-0.5 align-top">
+                {album.petugas_nama}
+                {album.petugas_jabatan ? ` (${album.petugas_jabatan})` : ""}
+              </td>
+            </tr>
+            {includeDeskripsi && album.deskripsi && (
+              <tr>
+                <td className="py-0.5 font-bold align-top">Ringkasan Kegiatan</td>
+                <td className="py-0.5 align-top">:</td>
+                <td className="py-0.5 align-top text-justify">{album.deskripsi}</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Photo Grid */}
+      <div className="mb-6">
+        <h2 className="text-[11pt] font-bold mb-2.5 uppercase tracking-wide">
+          Bukti Foto Pelaksanaan Kegiatan ({album.foto_urls.length} Foto):
+        </h2>
+        <div className={`grid gap-4 ${useSingleColumn ? "grid-cols-1" : "grid-cols-2"}`}>
+          {album.foto_urls.map((url, idx) => {
+            const caption = album.foto_items?.[idx]?.caption || album.judul_kegiatan;
+            return (
+              <div
+                key={idx}
+                className="border border-slate-400 rounded-sm p-2 bg-white break-inside-avoid flex flex-col justify-between"
+              >
+                <div className="w-full bg-slate-50 flex items-center justify-center overflow-hidden rounded-xs">
+                  <img
+                    src={url}
+                    alt={`Foto ${idx + 1} - ${album.judul_kegiatan}`}
+                    className={`w-full object-contain ${
+                      useSingleColumn ? "max-h-[420px]" : "h-[215px]"
+                    }`}
+                  />
+                </div>
+                <p className="text-center text-[9.5pt] mt-2 pt-1.5 border-t border-slate-200 leading-snug">
+                  <strong>Foto {idx + 1}:</strong> {caption}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Optional Drive Link */}
+      {album.drive_url && (
+        <p className="text-[9.5pt] text-gray-700 mb-5 break-inside-avoid">
+          <strong>Tautan Arsip Foto Original (Google Drive):</strong> {album.drive_url}
+        </p>
+      )}
+
+      {/* Official Signature Block */}
+      <div className="pt-4 text-[10.5pt] break-inside-avoid">
+        <div className="flex items-start justify-between gap-6">
+          {/* Left: Mengetahui Kepala Sekolah */}
+          <div className="text-left w-64 space-y-0.5">
+            <p className="invisible select-none leading-tight">Pasuruan, {formattedTanggal}</p>
+            <p className="leading-tight">Mengetahui,</p>
+            <p className="font-bold leading-tight">Kepala SMK Bayt Al-Hikmah,</p>
+
+            <div className="relative h-[52px] my-1 flex items-center justify-start">
+              {includeKepsekTtd && stempel && (
+                <div className="absolute -left-5 -top-[36px] pointer-events-none opacity-85 z-0">
+                  <img
+                    src={stempel}
+                    alt="Stempel Sekolah"
+                    className="w-[120px] h-[120px] object-contain mix-blend-multiply"
+                  />
+                </div>
+              )}
+              {includeKepsekTtd && ttdKepsek && (
+                <div className="absolute left-4 -top-[24px] z-10 pointer-events-none">
+                  <img
+                    src={ttdKepsek}
+                    alt={`Tanda Tangan ${namaKepsek}`}
+                    className="w-[105px] h-[105px] object-contain mix-blend-multiply"
+                  />
+                </div>
+              )}
+            </div>
+
+            <p className="font-bold underline tracking-wide leading-tight">{namaKepsek}</p>
+            <p className="text-[9.5pt] font-mono text-gray-800 leading-tight">NIY. {niyKepsek}</p>
+          </div>
+
+          {/* Right: Pelaksana / Petugas Dokumentasi */}
+          <div className="text-left w-64 space-y-0.5">
+            <p className="leading-tight">Pasuruan, {formattedTanggal}</p>
+            <p className="leading-tight">Pelaksana / Dokumentasi,</p>
+            <p className="font-bold leading-tight">Petugas Kegiatan,</p>
+
+            <div className="h-[52px] my-1" />
+
+            <p className="font-bold underline tracking-wide leading-tight">{album.petugas_nama}</p>
+            <p className="text-[9.5pt] text-gray-800 leading-tight">
+              {album.petugas_jabatan || "Civitas SMK Bayt Al-Hikmah"}
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function DokumentasiKegiatanPage() {
-  const { dokumentasiList, addDokumentasi, deleteDokumentasi, addToast, syncWithCloud, isCloudConnected } = useAppData();
+  const { dokumentasiList, addDokumentasi, deleteDokumentasi, addToast, syncWithCloud, schoolSettings } = useAppData();
   const { currentUser, isKepsek, isTU } = useAuth();
+
+  // Print Preview & Sheet State
+  const [printingAlbum, setPrintingAlbum] = useState<DokumentasiKegiatan | null>(null);
+  const [printColumns, setPrintColumns] = useState<1 | 2>(2);
+  const [includeKepsekTtd, setIncludeKepsekTtd] = useState<boolean>(true);
+  const [includeDeskripsi, setIncludeDeskripsi] = useState<boolean>(true);
+
+  const handleOpenPrintPreview = (album: DokumentasiKegiatan) => {
+    setPrintingAlbum(album);
+    setPrintColumns(album.foto_urls.length === 1 ? 1 : 2);
+  };
+
+  const handleTriggerPrint = () => {
+    setTimeout(() => {
+      window.print();
+    }, 100);
+  };
 
   const [isSyncing, setIsSyncing] = useState(false);
 
@@ -278,7 +490,8 @@ _Sistem Informasi Generasi Andal & Prestasi (SIGAP-SMK)_`;
   };
 
   return (
-    <div className="space-y-6 pb-16">
+    <>
+      <div className="space-y-6 pb-16 print:hidden">
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
         <div>
@@ -488,6 +701,17 @@ _Sistem Informasi Generasi Andal & Prestasi (SIGAP-SMK)_`;
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
+                      {/* Print Official Attachment */}
+                      <button
+                        type="button"
+                        onClick={() => handleOpenPrintPreview(album)}
+                        title="Cetak Lampiran Foto Kegiatan"
+                        className="inline-flex items-center gap-1 px-2 py-1 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-[11px] font-semibold transition-colors cursor-pointer shadow-2xs"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        <span>Cetak</span>
+                      </button>
+
                       {/* WhatsApp Share */}
                       <button
                         onClick={() => handleShareWA(album)}
@@ -777,6 +1001,21 @@ _Sistem Informasi Generasi Andal & Prestasi (SIGAP-SMK)_`;
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              {/* Cetak Lampiran Foto Kegiatan */}
+              <button
+                type="button"
+                onClick={() => {
+                  const target = viewingAlbum;
+                  setViewingAlbum(null);
+                  handleOpenPrintPreview(target);
+                }}
+                title="Cetak Lampiran Foto Kegiatan"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Cetak Lampiran</span>
+              </button>
+
               {/* WhatsApp Share */}
               <button
                 onClick={() => handleShareWA(viewingAlbum)}
@@ -874,6 +1113,136 @@ _Sistem Informasi Generasi Andal & Prestasi (SIGAP-SMK)_`;
           </div>
         </div>
       )}
-    </div>
+
+      {/* ==================================================================== */}
+      {/* MODAL PRATINJAU CETAK LAMPIRAN FOTO KEGIATAN                         */}
+      {/* ==================================================================== */}
+      {printingAlbum && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/75 backdrop-blur-xs print:hidden">
+          <div className="bg-slate-100 rounded-2xl max-w-4xl w-full max-h-[94vh] flex flex-col shadow-2xl border border-slate-300 overflow-hidden">
+            {/* Modal Control Bar */}
+            <div className="bg-white px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0">
+                  <FileText className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-xs sm:text-sm font-bold text-slate-900">
+                    Pratinjau Cetak Lampiran Foto Kegiatan
+                  </h2>
+                  <p className="text-[11px] text-slate-500 truncate max-w-[220px] sm:max-w-md">
+                    {printingAlbum.judul_kegiatan}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Layout columns toggle */}
+                <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setPrintColumns(2)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+                      printColumns === 2
+                        ? "bg-white text-emerald-800 shadow-2xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                    title="2 Foto per Baris"
+                  >
+                    <Columns className="w-3 h-3" />
+                    <span>2 Kolom</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPrintColumns(1)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+                      printColumns === 1
+                        ? "bg-white text-emerald-800 shadow-2xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                    title="1 Foto Besar per Baris"
+                  >
+                    <Square className="w-3 h-3" />
+                    <span>1 Kolom</span>
+                  </button>
+                </div>
+
+                {/* Toggle TTD Kepsek */}
+                <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 bg-slate-50 border border-slate-200 px-2.5 py-1.5 rounded-lg cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={includeKepsekTtd}
+                    onChange={(e) => setIncludeKepsekTtd(e.target.checked)}
+                    className="rounded text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span>TTD & Stempel Kepsek</span>
+                </label>
+
+                {/* Toggle Deskripsi */}
+                {printingAlbum.deskripsi && (
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 bg-slate-50 border border-slate-200 px-2.5 py-1.5 rounded-lg cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={includeDeskripsi}
+                      onChange={(e) => setIncludeDeskripsi(e.target.checked)}
+                      className="rounded text-emerald-600 focus:ring-emerald-500"
+                    />
+                    <span>Ringkasan</span>
+                  </label>
+                )}
+
+                {/* Print / Save PDF Button */}
+                <button
+                  type="button"
+                  onClick={handleTriggerPrint}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-lg shadow-sm transition-colors cursor-pointer"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>Cetak / Simpan PDF</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPrintingAlbum(null)}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+                  title="Tutup Pratinjau"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Scrollable Paper Preview */}
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+              <div className="max-w-[215mm] mx-auto bg-white p-6 sm:p-12 shadow-lg rounded-md border border-slate-200">
+                <LampiranDokumentasiSheet
+                  album={printingAlbum}
+                  schoolSettings={schoolSettings}
+                  columns={printColumns}
+                  includeKepsekTtd={includeKepsekTtd}
+                  includeDeskripsi={includeDeskripsi}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      </div>
+
+      {/* ==================================================================== */}
+      {/* AREA CETAK RESMI (HANYA MUNCUL SAAT PRINT / EXPORT PDF F4/FOLIO)     */}
+      {/* ==================================================================== */}
+      {printingAlbum && (
+        <div className="hidden print:block w-full bg-white text-black">
+          <LampiranDokumentasiSheet
+            album={printingAlbum}
+            schoolSettings={schoolSettings}
+            columns={printColumns}
+            includeKepsekTtd={includeKepsekTtd}
+            includeDeskripsi={includeDeskripsi}
+          />
+        </div>
+      )}
+    </>
   );
 }
