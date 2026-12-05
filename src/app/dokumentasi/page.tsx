@@ -32,6 +32,7 @@ import {
   FileText,
   Columns,
   Square,
+  Edit3,
 } from "lucide-react";
 import { formatIndonesianDate } from "@/lib/utils";
 import { DokumentasiKegiatan, KategoriDokumentasi } from "@/lib/database.types";
@@ -212,7 +213,7 @@ function LampiranDokumentasiSheet({
 }
 
 export default function DokumentasiKegiatanPage() {
-  const { dokumentasiList, addDokumentasi, deleteDokumentasi, addToast, syncWithCloud } = useAppData();
+  const { dokumentasiList, addDokumentasi, updateDokumentasi, deleteDokumentasi, addToast, syncWithCloud } = useAppData();
   const { currentUser, isKepsek, isTU } = useAuth();
 
   // Print Preview & Sheet State
@@ -253,8 +254,9 @@ export default function DokumentasiKegiatanPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<KategoriDokumentasi | "all">("all");
 
-  // Modal Upload state
+  // Modal Upload / Edit state
   const [isUploadOpen, setIsUploadOpen] = useState(false);
+  const [editingAlbumId, setEditingAlbumId] = useState<string | null>(null);
   const [isCompressing, setIsCompressing] = useState(false);
   const [newJudul, setNewJudul] = useState("");
   const [newKategori, setNewKategori] = useState<KategoriDokumentasi>("akademik_kurikulum");
@@ -264,6 +266,32 @@ export default function DokumentasiKegiatanPage() {
   const [newDeskripsi, setNewDeskripsi] = useState("");
   const [newDriveUrl, setNewDriveUrl] = useState("");
   const [uploadedPhotos, setUploadedPhotos] = useState<string[]>([]);
+
+  const handleOpenAddModal = () => {
+    setEditingAlbumId(null);
+    setNewJudul("");
+    setNewKategori("akademik_kurikulum");
+    setNewTanggal(new Date().toISOString().split("T")[0]);
+    setNewWaktu("08.00 - Selesai WIB");
+    setNewLokasi("SMK Bayt Al-Hikmah Pasuruan");
+    setNewDeskripsi("");
+    setNewDriveUrl("");
+    setUploadedPhotos([]);
+    setIsUploadOpen(true);
+  };
+
+  const handleOpenEditModal = (album: DokumentasiKegiatan) => {
+    setEditingAlbumId(album.id);
+    setNewJudul(album.judul_kegiatan);
+    setNewKategori(album.kategori);
+    setNewTanggal(album.tanggal_kegiatan);
+    setNewWaktu(album.waktu_kegiatan || "");
+    setNewLokasi(album.lokasi || "");
+    setNewDeskripsi(album.deskripsi || "");
+    setNewDriveUrl(album.drive_url || "");
+    setUploadedPhotos([...(album.foto_urls || [])]);
+    setIsUploadOpen(true);
+  };
 
   // Lightbox Viewer state
   const [viewingAlbum, setViewingAlbum] = useState<DokumentasiKegiatan | null>(null);
@@ -315,21 +343,35 @@ export default function DokumentasiKegiatanPage() {
       return;
     }
 
-    addDokumentasi({
-      judul_kegiatan: newJudul.trim(),
-      kategori: newKategori,
-      tanggal_kegiatan: newTanggal,
-      waktu_kegiatan: newWaktu.trim() || undefined,
-      lokasi: newLokasi.trim() || undefined,
-      deskripsi: newDeskripsi.trim() || undefined,
-      foto_urls: uploadedPhotos,
-      petugas_id: currentUser.id,
-      petugas_nama: currentUser.name,
-      petugas_jabatan: currentUser.jabatan || currentUser.role,
-      drive_url: newDriveUrl.trim() || undefined,
-    });
+    if (editingAlbumId) {
+      updateDokumentasi(editingAlbumId, {
+        judul_kegiatan: newJudul.trim(),
+        kategori: newKategori,
+        tanggal_kegiatan: newTanggal,
+        waktu_kegiatan: newWaktu.trim() || undefined,
+        lokasi: newLokasi.trim() || undefined,
+        deskripsi: newDeskripsi.trim() || undefined,
+        foto_urls: uploadedPhotos,
+        drive_url: newDriveUrl.trim() || undefined,
+      });
+    } else {
+      addDokumentasi({
+        judul_kegiatan: newJudul.trim(),
+        kategori: newKategori,
+        tanggal_kegiatan: newTanggal,
+        waktu_kegiatan: newWaktu.trim() || undefined,
+        lokasi: newLokasi.trim() || undefined,
+        deskripsi: newDeskripsi.trim() || undefined,
+        foto_urls: uploadedPhotos,
+        petugas_id: currentUser.id,
+        petugas_nama: currentUser.name,
+        petugas_jabatan: currentUser.jabatan || currentUser.role,
+        drive_url: newDriveUrl.trim() || undefined,
+      });
+    }
 
     // Reset Form
+    setEditingAlbumId(null);
     setNewJudul("");
     setNewDeskripsi("");
     setNewDriveUrl("");
@@ -445,7 +487,7 @@ _Sistem Informasi Generasi Andal & Prestasi (SIGAP-SMK)_`;
           </button>
 
           <button
-            onClick={() => setIsUploadOpen(true)}
+            onClick={handleOpenAddModal}
             className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-lg shadow-sm transition-all hover:shadow cursor-pointer select-none"
           >
             <Camera className="w-4 h-4" />
@@ -538,7 +580,7 @@ _Sistem Informasi Generasi Andal & Prestasi (SIGAP-SMK)_`;
               : "Mulai abadikan momen kegiatan sekolah, santri, dan dewan guru dengan menekan tombol 'Unggah Dokumentasi Baru'."}
           </p>
           <button
-            onClick={() => setIsUploadOpen(true)}
+            onClick={handleOpenAddModal}
             className="mt-4 inline-flex items-center gap-2 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-lg shadow-sm cursor-pointer"
           >
             <Plus className="w-4 h-4" />
@@ -619,7 +661,7 @@ _Sistem Informasi Generasi Andal & Prestasi (SIGAP-SMK)_`;
 
                   {/* Contributor Footer */}
                   <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-[11px] text-gray-500 truncate">
+                    <div className="flex items-center gap-1.5 text-[11px] text-gray-500 min-w-0 truncate">
                       <User className="w-3.5 h-3.5 text-gray-400 shrink-0" />
                       <span className="truncate">
                         Oleh: <strong className="text-gray-700 font-medium">{album.petugas_nama}</strong>
@@ -656,6 +698,18 @@ _Sistem Informasi Generasi Andal & Prestasi (SIGAP-SMK)_`;
                         <Eye className="w-4 h-4" />
                       </button>
 
+                      {/* Edit */}
+                      {isOwnerOrAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditModal(album)}
+                          title="Edit Dokumentasi"
+                          className="p-1.5 text-blue-700 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+                      )}
+
                       {/* Delete */}
                       {isOwnerOrAdmin && (
                         <button
@@ -688,12 +742,21 @@ _Sistem Informasi Generasi Andal & Prestasi (SIGAP-SMK)_`;
             {/* Modal Header */}
             <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-emerald-800 text-white">
               <div className="flex items-center gap-2">
-                <Camera className="w-5 h-5 text-emerald-300" />
-                <h2 className="text-sm sm:text-base font-bold">Unggah Dokumentasi Kegiatan</h2>
+                {editingAlbumId ? (
+                  <Edit3 className="w-5 h-5 text-emerald-300" />
+                ) : (
+                  <Camera className="w-5 h-5 text-emerald-300" />
+                )}
+                <h2 className="text-sm sm:text-base font-bold">
+                  {editingAlbumId ? "Edit Dokumentasi Kegiatan" : "Unggah Dokumentasi Kegiatan"}
+                </h2>
               </div>
               <button
                 type="button"
-                onClick={() => setIsUploadOpen(false)}
+                onClick={() => {
+                  setIsUploadOpen(false);
+                  setEditingAlbumId(null);
+                }}
                 className="p-1 text-emerald-100 hover:text-white rounded-lg hover:bg-emerald-700 transition-colors"
               >
                 <X className="w-5 h-5" />
@@ -891,7 +954,10 @@ _Sistem Informasi Generasi Andal & Prestasi (SIGAP-SMK)_`;
               <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setIsUploadOpen(false)}
+                  onClick={() => {
+                    setIsUploadOpen(false);
+                    setEditingAlbumId(null);
+                  }}
                   className="px-4 py-2 border border-slate-300 hover:bg-slate-50 text-gray-700 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
                 >
                   Batal
@@ -902,7 +968,7 @@ _Sistem Informasi Generasi Andal & Prestasi (SIGAP-SMK)_`;
                   className="px-5 py-2 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold rounded-lg shadow-sm transition-all cursor-pointer flex items-center gap-1.5"
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>Simpan Dokumentasi</span>
+                  <span>{editingAlbumId ? "Simpan Perubahan" : "Simpan Dokumentasi"}</span>
                 </button>
               </div>
             </form>
