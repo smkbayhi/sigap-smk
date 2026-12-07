@@ -15,7 +15,13 @@ import { exportSuratKeluarToWord } from "@/lib/wordExport";
 import { OfficialKopSurat } from "@/components/kop-surat/OfficialKopSurat";
 import { OfficialFooterSurat } from "@/components/kop-surat/OfficialFooterSurat";
 import { DigitalSignatureModal } from "@/components/signature/DigitalSignatureModal";
+import { EkspedisiModal } from "@/components/surat/EkspedisiModal";
 import { SuratSignatureBlock } from "@/components/surat/SuratSignatureBlock";
+import {
+  generateEkspedisiPublicUrl,
+  generateEkspedisiToken,
+  getStatusEkspedisiBadge,
+} from "@/lib/ekspedisiService";
 import { parseLetterMeta } from "@/lib/letterTemplates";
 import { alignParagraphsWithKeyValueTables, syncSkHtmlContent } from "@/lib/tableGenerators";
 import { supabase, isSupabaseConfigured } from "@/lib/supabaseClient";
@@ -35,6 +41,7 @@ import {
   ExternalLink,
   Edit3,
   Save,
+  Truck,
 } from "lucide-react";
 import {
   LOGO_YAYASAN_DATA_URL,
@@ -51,16 +58,21 @@ export default function SuratKeluarDetailPage() {
   const { currentUser, isKepsek, isTU } = useAuth();
   const {
     suratKeluar,
+    ekspedisiMap,
+    saveSuratKeluarEkspedisi,
     updateSuratKeluar,
     approveSuratKeluar,
     rejectSuratKeluar,
     deleteSuratKeluar,
     schoolSettings,
+    addToast,
   } = useAppData();
 
   const [showSignatureModal, setShowSignatureModal] = useState(false);
   const [showWhatsAppModal, setShowWhatsAppModal] = useState(false);
+  const [showEkspedisiModal, setShowEkspedisiModal] = useState(false);
   const [waTargetPhone, setWaTargetPhone] = useState("628");
+  const [fallbackToken] = useState(() => generateEkspedisiToken());
 
 
 
@@ -175,11 +187,22 @@ export default function SuratKeluarDetailPage() {
           {/* Kirim via WhatsApp Button */}
           <button
             onClick={() => setShowWhatsAppModal(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all"
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer"
             title="Kirim dokumen surat ini ke WhatsApp tujuan"
           >
             <Send className="w-4 h-4" />
             Kirim ke WhatsApp
+          </button>
+
+          {/* Ekspedisi & Bukti Penerima Button */}
+          <button
+            type="button"
+            onClick={() => setShowEkspedisiModal(true)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer"
+            title="Catat ekspedisi, salin link tanda terima publik, & pantau status baca penerima"
+          >
+            <Truck className="w-4 h-4 text-emerald-700" />
+            Ekspedisi &amp; Tanda Terima
           </button>
 
           {/* Print / Download PDF Button */}
@@ -251,6 +274,23 @@ export default function SuratKeluarDetailPage() {
               <span className="text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
                 Klasifikasi {info.kode}: {info.nama}
               </span>
+            );
+          })()}
+          {(() => {
+            const eksp = ekspedisiMap[surat.id] || surat.ekspedisi;
+            const ekspBadge = getStatusEkspedisiBadge(eksp?.status);
+            return (
+              <button
+                type="button"
+                onClick={() => setShowEkspedisiModal(true)}
+                className={`inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full border cursor-pointer hover:opacity-85 ${ekspBadge.color}`}
+                title="Klik untuk membuka detail Ekspedisi & Bukti Penerimaan"
+              >
+                <Truck className="w-3 h-3" />
+                <span>
+                  Ekspedisi: {eksp?.status === "diterima" && eksp.nama_penerima ? `Diterima (${eksp.nama_penerima})` : ekspBadge.shortLabel}
+                </span>
+              </button>
             );
           })()}
         </div>
@@ -528,11 +568,13 @@ export default function SuratKeluarDetailPage() {
                 <div className="bg-emerald-50/50 border border-emerald-200/80 rounded-xl p-3 text-[11px] text-gray-800 font-mono whitespace-pre-wrap leading-relaxed">
                   {(() => {
                     const host = typeof window !== "undefined" ? window.location.origin : "https://sigap-smk.vercel.app";
-                    const printLink = `${host}/surat-keluar/${surat.id}/print`;
+                    const activeEkspedisi = ekspedisiMap[surat.id] || surat.ekspedisi;
+                    const token = activeEkspedisi?.token || fallbackToken;
+                    const ekspedisiLink = generateEkspedisiPublicUrl(surat.id, token, host);
                     const kepsek = schoolSettings?.namaKepsek || "Mokhamat Ekhsan, S.Kom";
 
                     if (surat.status === "disetujui") {
-                      return `Kepada Yth.\n${surat.tujuan}\nDi tempat\n\nAssalamu’alaikum wr. wb.\nBerikut kami sampaikan Surat Resmi dari SMK Bayt Al-Hikmah Pasuruan:\n\n• Nomor Surat: ${surat.nomor_surat}\n• Perihal: ${surat.perihal}\n• Tanggal: ${formatIndonesianDate(surat.tanggal_surat)}\n\nDokumen resmi ini telah disahkan & ditandatangani secara digital oleh Kepala Sekolah (${kepsek}) serta dibubuhi stempel resmi lembaga.\n\nSilakan unduh atau cetak dokumen PDF resmi melalui tautan berikut:\n${printLink}\n\nDemikian kami sampaikan, terima kasih.\nWassalamu’alaikum wr. wb.`;
+                      return `Kepada Yth.\n${surat.tujuan}\nDi tempat\n\nAssalamu’alaikum wr. wb.\nBerikut kami sampaikan Surat Resmi dari SMK Bayt Al-Hikmah Pasuruan:\n\n• Nomor Surat: ${surat.nomor_surat}\n• Perihal: ${surat.perihal}\n• Tanggal: ${formatIndonesianDate(surat.tanggal_surat)}\n\nDokumen resmi ini telah disahkan & ditandatangani secara digital oleh Kepala Sekolah (${kepsek}) serta dibubuhi stempel resmi lembaga.\n\nSilakan buka surat resmi, unduh PDF, dan konfirmasi tanda terima melalui tautan ekspedisi berikut (tanpa perlu login):\n${ekspedisiLink}\n\nDemikian kami sampaikan, terima kasih.\nWassalamu’alaikum wr. wb.`;
                     } else {
                       return `Assalamu’alaikum wr. wb.\nYth. Bapak Kepala Sekolah (${kepsek})\n\nPemberitahuan Draf Pengajuan Surat Keluar:\n• Nomor: ${surat.nomor_surat}\n• Perihal: ${surat.perihal}\n• Tujuan: ${surat.tujuan}\n\nDokumen membutuhkan otorisasi tanda tangan digital Anda:\n${host}/surat-keluar/${surat.id}\n\nTerima kasih.`;
                     }
@@ -563,19 +605,36 @@ export default function SuratKeluarDetailPage() {
 
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
                     const cleanPhone = waTargetPhone.replace(/\D/g, "");
                     if (!cleanPhone || cleanPhone.length < 8) {
                       alert("Masukkan nomor WhatsApp yang valid (awali dengan kode negara 62).");
                       return;
                     }
                     const host = typeof window !== "undefined" ? window.location.origin : "https://sigap-smk.vercel.app";
-                    const printLink = `${host}/surat-keluar/${surat.id}/print`;
+                    const activeEkspedisi = ekspedisiMap[surat.id] || surat.ekspedisi;
+                    const token = activeEkspedisi?.token || fallbackToken;
+                    const ekspedisiLink = generateEkspedisiPublicUrl(surat.id, token, host);
                     const kepsek = schoolSettings?.namaKepsek || "Mokhamat Ekhsan, S.Kom";
 
                     let msg = "";
                     if (surat.status === "disetujui") {
-                      msg = `Kepada Yth.\n${surat.tujuan}\nDi tempat\n\nAssalamu’alaikum wr. wb.\nBerikut kami sampaikan Surat Resmi dari SMK Bayt Al-Hikmah Pasuruan:\n\n• Nomor Surat: ${surat.nomor_surat}\n• Perihal: ${surat.perihal}\n• Tanggal: ${formatIndonesianDate(surat.tanggal_surat)}\n\nDokumen resmi ini telah disahkan & ditandatangani secara digital oleh Kepala Sekolah (${kepsek}) serta dibubuhi stempel resmi lembaga.\n\nSilakan unduh atau cetak dokumen PDF resmi melalui tautan berikut:\n${printLink}\n\nDemikian kami sampaikan, terima kasih.\nWassalamu’alaikum wr. wb.`;
+                      msg = `Kepada Yth.\n${surat.tujuan}\nDi tempat\n\nAssalamu’alaikum wr. wb.\nBerikut kami sampaikan Surat Resmi dari SMK Bayt Al-Hikmah Pasuruan:\n\n• Nomor Surat: ${surat.nomor_surat}\n• Perihal: ${surat.perihal}\n• Tanggal: ${formatIndonesianDate(surat.tanggal_surat)}\n\nDokumen resmi ini telah disahkan & ditandatangani secara digital oleh Kepala Sekolah (${kepsek}) serta dibubuhi stempel resmi lembaga.\n\nSilakan buka surat resmi, unduh PDF, dan konfirmasi tanda terima melalui tautan ekspedisi berikut (tanpa perlu login):\n${ekspedisiLink}\n\nDemikian kami sampaikan, terima kasih.\nWassalamu’alaikum wr. wb.`;
+
+                      // Catat pengiriman ke Buku Ekspedisi secara otomatis
+                      const nextStatus =
+                        activeEkspedisi?.status === "diterima" || activeEkspedisi?.status === "dibaca"
+                          ? activeEkspedisi.status
+                          : "dikirim";
+                      await saveSuratKeluarEkspedisi(surat.id, {
+                        ...activeEkspedisi,
+                        token,
+                        status: nextStatus,
+                        metode: "whatsapp_link",
+                        dikirim_at: activeEkspedisi?.dikirim_at || new Date().toISOString(),
+                        dikirim_oleh: activeEkspedisi?.dikirim_oleh || currentUser.name,
+                        nama_penerima: activeEkspedisi?.nama_penerima || surat.tujuan,
+                      });
                     } else {
                       msg = `Assalamu’alaikum wr. wb.\nYth. Bapak Kepala Sekolah (${kepsek})\n\nPemberitahuan Draf Pengajuan Surat Keluar:\n• Nomor: ${surat.nomor_surat}\n• Perihal: ${surat.perihal}\n• Tujuan: ${surat.tujuan}\n\nDokumen membutuhkan otorisasi tanda tangan digital Anda:\n${host}/surat-keluar/${surat.id}\n\nTerima kasih.`;
                     }
@@ -584,15 +643,33 @@ export default function SuratKeluarDetailPage() {
                     window.open(waUrl, "_blank");
                     setShowWhatsAppModal(false);
                   }}
-                  className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-xs transition-all flex items-center gap-1.5"
+                  className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  Buka WhatsApp & Kirim
+                  Buka WhatsApp &amp; Kirim
                 </button>
               </div>
             </div>
           </div>
         </div>
+      )}
+
+      {/* Modal Ekspedisi & Bukti Penerima */}
+      {showEkspedisiModal && (
+        <EkspedisiModal
+          surat={surat}
+          existingEkspedisi={ekspedisiMap[surat.id] || surat.ekspedisi}
+          senderName={currentUser.name}
+          onClose={() => setShowEkspedisiModal(false)}
+          onSave={async (targetId, rec) => {
+            await saveSuratKeluarEkspedisi(targetId, rec);
+            addToast(
+              "success",
+              "Ekspedisi Tersimpan",
+              `Data ekspedisi surat ${surat.nomor_surat} berhasil diperbarui.`
+            );
+          }}
+        />
       )}
 
 

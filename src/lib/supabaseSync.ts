@@ -263,7 +263,9 @@ export const cloudSync = {
                 p.kode !== "NOTULEN_SYNC" &&
                 p.id !== "user-presence-tracker" &&
                 p.id !== "sebatik-evaluasi-cloud-data" &&
-                p.kode !== "SEBATIK_SYNC"
+                p.kode !== "SEBATIK_SYNC" &&
+                p.id !== "ekspedisi-surat-keluar-cloud-data" &&
+                p.kode !== "EKSPEDISI_SK_SYNC"
             )
           : null,
         rkt: rktRes.data ? rktRes.data.map(mapDbToRkt) : null,

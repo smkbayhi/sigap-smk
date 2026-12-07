@@ -84,6 +84,26 @@ export type StatusSuratKeluar = 'draft' | 'menunggu_persetujuan' | 'disetujui' |
 
 export type KodeKlasifikasiSurat = '000' | '400' | '800' | '900';
 
+export type StatusEkspedisiSurat = 'belum_dikirim' | 'dikirim' | 'dibaca' | 'diterima';
+
+export type MetodeEkspedisiSurat = 'whatsapp_link' | 'antar_fisik' | 'email' | 'pos_kurir';
+
+export interface EkspedisiSuratKeluar {
+  token?: string;
+  status: StatusEkspedisiSurat;
+  metode?: MetodeEkspedisiSurat;
+  dikirim_at?: string;
+  dikirim_oleh?: string;
+  dibuka_at?: string;
+  jumlah_dibuka?: number;
+  diterima_at?: string;
+  nama_penerima?: string;
+  jabatan_penerima?: string;
+  paraf_penerima_url?: string;
+  foto_bukti_url?: string;
+  catatan?: string;
+}
+
 export interface SuratKeluar {
   id: string;
   nomor_surat: string;
@@ -110,6 +130,7 @@ export interface SuratKeluar {
   stempel_image_url?: string;
   logo_yayasan_url?: string;
   logo_smk_url?: string;
+  ekspedisi?: EkspedisiSuratKeluar;
   created_at: string;
 }
 

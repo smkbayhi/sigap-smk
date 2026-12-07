@@ -15,6 +15,7 @@ import {
   SchoolSettings,
   NotulenRapat,
   DokumentasiKegiatan,
+  EkspedisiSuratKeluar,
 } from "@/lib/database.types";
 import {
   INITIAL_PERSPEKTIF,
@@ -38,6 +39,7 @@ import {
 } from "@/lib/utils";
 import { supabase, isSupabaseConfigured } from "@/lib/supabaseClient";
 import { cloudSync } from "@/lib/supabaseSync";
+import { getEkspedisiMap, saveEkspedisiRecord } from "@/lib/ekspedisiService";
 import {
   getIndexedDBSettings,
   saveIndexedDBSettings,
@@ -74,6 +76,7 @@ interface AppDataContextType {
   actionReports: ActionReport[];
   notulenList: NotulenRapat[];
   dokumentasiList: DokumentasiKegiatan[];
+  ekspedisiMap: Record<string, EkspedisiSuratKeluar>;
   toasts: ToastMessage[];
 
   // School & Letter Settings (Logo, Stempel, TTD)
@@ -95,6 +98,7 @@ interface AppDataContextType {
   ) => void;
   rejectSuratKeluar: (id: string, catatanRevisi: string) => void;
   deleteSuratKeluar: (id: string) => void;
+  saveSuratKeluarEkspedisi: (suratId: string, record: EkspedisiSuratKeluar) => Promise<void>;
 
   // Actions: Surat Masuk
   addSuratMasuk: (data: Omit<SuratMasuk, "id" | "created_at">) => SuratMasuk;
@@ -422,6 +426,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     return INITIAL_DOKUMENTASI;
   });
 
+  const [ekspedisiMap, setEkspedisiMap] = useState<Record<string, EkspedisiSuratKeluar>>({});
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [isCloudConnected, setIsCloudConnected] = useState<boolean>(isSupabaseConfigured);
 
@@ -757,6 +762,14 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         } catch (err) {
           console.warn("Sync notulen from cloud failed:", err);
         }
+
+        // 11. Sync Ekspedisi Surat Keluar from Supabase Cloud
+        try {
+          const latestEkspedisi = await getEkspedisiMap();
+          setEkspedisiMap(latestEkspedisi);
+        } catch (err) {
+          console.warn("Sync ekspedisi surat keluar failed:", err);
+        }
       }
     } catch (e) {
       console.warn("Failed to sync with Supabase cloud:", e);
@@ -922,6 +935,13 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
             }
           }
         });
+
+        // Hydrate Ekspedisi Surat Keluar from localStorage/cloud
+        getEkspedisiMap().then((map) => {
+          if (map && Object.keys(map).length > 0) {
+            setEkspedisiMap(map);
+          }
+        });
       } catch (e) {
         console.error("Failed to load initial data from storage", e);
       }
@@ -1069,6 +1089,12 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     saveToStorage(STORAGE_KEYS.SURAT_KELUAR, updated);
     cloudSync.deleteSuratKeluar(id);
     addToast("info", "Surat Dihapus", "Surat keluar telah dihapus.");
+  };
+
+  const saveSuratKeluarEkspedisi = async (suratId: string, record: EkspedisiSuratKeluar) => {
+    setEkspedisiMap((prev) => ({ ...prev, [suratId]: record }));
+    const merged = await saveEkspedisiRecord(suratId, record);
+    setEkspedisiMap(merged);
   };
 
   // Surat Masuk Actions
@@ -1693,12 +1719,14 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         actionReports,
         notulenList,
         dokumentasiList,
+        ekspedisiMap,
         toasts,
         addSuratKeluar,
         updateSuratKeluar,
         approveSuratKeluar,
         rejectSuratKeluar,
         deleteSuratKeluar,
+        saveSuratKeluarEkspedisi,
         addSuratMasuk,
         updateSuratMasuk,
         deleteSuratMasuk,

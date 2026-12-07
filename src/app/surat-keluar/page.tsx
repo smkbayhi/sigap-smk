@@ -27,24 +27,32 @@ import {
   Clock,
   AlertTriangle,
   FileText,
+  Truck,
+  BookOpenCheck,
 } from "lucide-react";
 import { DigitalSignatureModal } from "@/components/signature/DigitalSignatureModal";
+import { EkspedisiModal } from "@/components/surat/EkspedisiModal";
+import { getStatusEkspedisiBadge } from "@/lib/ekspedisiService";
 import { SuratKeluar, StatusSuratKeluar } from "@/lib/database.types";
 
 export default function SuratKeluarPage() {
   const { currentUser, isKepsek, isTU } = useAuth();
   const {
     suratKeluar,
+    ekspedisiMap,
+    saveSuratKeluarEkspedisi,
     approveSuratKeluar,
     rejectSuratKeluar,
     deleteSuratKeluar,
     schoolSettings,
+    addToast,
   } = useAppData();
 
   const [searchTerm, setSearchTerm] = useState("");
   const [filterStatus, setFilterStatus] = useState<string>("semua");
   const [filterKlasifikasi, setFilterKlasifikasi] = useState<string>("semua");
   const [selectedSuratForSignature, setSelectedSuratForSignature] = useState<SuratKeluar | null>(null);
+  const [selectedSuratForEkspedisi, setSelectedSuratForEkspedisi] = useState<SuratKeluar | null>(null);
 
   const filteredSurat = suratKeluar.filter((item) => {
     const itemKode = item.kode_klasifikasi || extractKodeKlasifikasiFromNomor(item.nomor_surat) || "";
@@ -81,15 +89,26 @@ export default function SuratKeluarPage() {
           </p>
         </div>
 
-        {(isTU || isKepsek) && (
+        <div className="flex items-center gap-2 flex-wrap">
           <Link
-            href="/surat-keluar/buat"
-            className="inline-flex items-center gap-2 px-4 py-2.5 bg-brand-700 hover:bg-brand-800 text-white text-xs font-bold rounded-xl shadow-xs hover:shadow transition-all"
+            href="/surat-keluar/ekspedisi"
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-xs font-bold rounded-xl shadow-2xs transition-all"
+            title="Buka & Cetak Buku Ekspedisi Surat Keluar (Bukti Penerima/Cabdin)"
           >
-            <PlusCircle className="w-4 h-4" />
-            Buat Draf Surat Baru
+            <BookOpenCheck className="w-4 h-4 text-emerald-700" />
+            <span>Buku Ekspedisi</span>
           </Link>
-        )}
+
+          {(isTU || isKepsek) && (
+            <Link
+              href="/surat-keluar/buat"
+              className="inline-flex items-center gap-2 px-4 py-2.5 bg-brand-700 hover:bg-brand-800 text-white text-xs font-bold rounded-xl shadow-xs hover:shadow transition-all"
+            >
+              <PlusCircle className="w-4 h-4" />
+              Buat Draf Surat Baru
+            </Link>
+          )}
+        </div>
       </div>
 
       {/* Filter and Search Bar */}
@@ -219,6 +238,27 @@ export default function SuratKeluarPage() {
                         >
                           {badge.label}
                         </span>
+                        {(() => {
+                          const eksp = ekspedisiMap[surat.id] || surat.ekspedisi;
+                          const ekspBadge = getStatusEkspedisiBadge(eksp?.status);
+                          return (
+                            <div className="mt-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedSuratForEkspedisi(surat)}
+                                className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border cursor-pointer hover:opacity-85 ${ekspBadge.color}`}
+                                title="Klik untuk kelola ekspedisi & bukti penerimaan surat"
+                              >
+                                <Truck className="w-3 h-3" />
+                                <span>
+                                  {eksp?.status === "diterima" && eksp.nama_penerima
+                                    ? `Diterima: ${eksp.nama_penerima}`
+                                    : ekspBadge.shortLabel}
+                                </span>
+                              </button>
+                            </div>
+                          );
+                        })()}
                         {surat.status === "disetujui" && (
                           <div className="mt-1.5 flex flex-col gap-0.5 text-[10px] font-semibold">
                             {surat.has_ttd && (
@@ -283,6 +323,16 @@ export default function SuratKeluarPage() {
                             <FileText className="w-4 h-4" />
                           </button>
 
+                          {/* Ekspedisi & Bukti Penerima */}
+                          <button
+                            type="button"
+                            onClick={() => setSelectedSuratForEkspedisi(surat)}
+                            className="p-1.5 text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
+                            title="Kelola Ekspedisi, Link Tanda Terima & Tracer Pembaca"
+                          >
+                            <Truck className="w-4 h-4" />
+                          </button>
+
                           {/* TTD Button (Kepala Sekolah) */}
                           {isKepsek && surat.status === "menunggu_persetujuan" && (
                             <button
@@ -329,6 +379,24 @@ export default function SuratKeluarPage() {
           onApprove={(id, opts) => approveSuratKeluar(id, currentUser.name, opts)}
           onReject={(id, notes) => rejectSuratKeluar(id, notes)}
           kepsekName={currentUser.name}
+        />
+      )}
+
+      {/* Ekspedisi & Bukti Terima Modal */}
+      {selectedSuratForEkspedisi && (
+        <EkspedisiModal
+          surat={selectedSuratForEkspedisi}
+          existingEkspedisi={ekspedisiMap[selectedSuratForEkspedisi.id] || selectedSuratForEkspedisi.ekspedisi}
+          senderName={currentUser.name}
+          onClose={() => setSelectedSuratForEkspedisi(null)}
+          onSave={async (id, rec) => {
+            await saveSuratKeluarEkspedisi(id, rec);
+            addToast(
+              "success",
+              "Ekspedisi Tersimpan",
+              `Status ekspedisi surat ${selectedSuratForEkspedisi.nomor_surat} berhasil diperbarui.`
+            );
+          }}
         />
       )}
     </div>

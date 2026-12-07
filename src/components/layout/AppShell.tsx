@@ -12,16 +12,17 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const { isAuthenticated, isAuthLoaded } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  // If path is a pure print view or login view, hide navbar and sidebar completely
+  // If path is a pure print view, public ekspedisi receipt, or login view, hide navbar and sidebar completely
   const isPrintView = pathname?.includes("/print");
+  const isPublicEkspedisiView = pathname?.startsWith("/ekspedisi/");
   const isAuthView = pathname === "/login";
 
   // Auth Guard: If not logged in and trying to access protected pages, redirect to /login immediately
   useEffect(() => {
-    if (isAuthLoaded && !isAuthenticated && !isAuthView && !isPrintView) {
+    if (isAuthLoaded && !isAuthenticated && !isAuthView && !isPrintView && !isPublicEkspedisiView) {
       router.replace("/login");
     }
-  }, [isAuthLoaded, isAuthenticated, isAuthView, isPrintView, router]);
+  }, [isAuthLoaded, isAuthenticated, isAuthView, isPrintView, isPublicEkspedisiView, router]);
 
   // If already logged in and at /login, redirect to dashboard
   useEffect(() => {
@@ -30,8 +31,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     }
   }, [isAuthLoaded, isAuthenticated, isAuthView, router]);
 
-  // While checking auth status
-  if (!isAuthLoaded) {
+  // While checking auth status (skip blocking public ekspedisi views)
+  if (!isAuthLoaded && !isPublicEkspedisiView) {
     return (
       <div className="h-screen w-full bg-[#064e3b] flex flex-col items-center justify-center text-white font-sans">
         <div className="w-10 h-10 border-4 border-emerald-400 border-t-transparent rounded-full animate-spin mb-3" />
@@ -41,7 +42,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   }
 
   // Not authenticated on protected route: show transition screen while redirecting
-  if (!isAuthenticated && !isAuthView && !isPrintView) {
+  if (!isAuthenticated && !isAuthView && !isPrintView && !isPublicEkspedisiView) {
     return (
       <div className="h-screen w-full bg-[#064e3b] flex flex-col items-center justify-center text-white font-sans">
         <div className="w-10 h-10 border-4 border-emerald-400 border-t-transparent rounded-full animate-spin mb-3" />
@@ -50,7 +51,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     );
   }
 
-  if (isPrintView || isAuthView) {
+  if (isPrintView || isAuthView || isPublicEkspedisiView) {
     return <main className="min-h-screen">{children}</main>;
   }
 
