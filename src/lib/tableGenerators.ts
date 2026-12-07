@@ -264,7 +264,7 @@ export function generateSppdHtml(data: {
   const mataAnggaran = data.mataAnggaran || "Dana BOSP / Anggaran Operasional Rutin";
   const keterangan = data.keterangan || "Surat Tugas Terlampir";
   const catatanLain = data.catatanLain || "-";
-  const nomorSurat = data.nomorSurat || ".../SPPD/SMK-BAYHI/XI/2026";
+  const nomorSurat = data.nomorSurat || "800/.../SMK-BAYHI/XII/2026";
   const tanggalSurat = data.tanggalSurat || data.tanggal || "14 Januari 2026";
   const namaKepsek = data.namaKepsek || "Mokhamat Ekhsan, S.Kom";
   const niyKepsek = data.niyKepsek || "14215094";
@@ -881,7 +881,7 @@ export function getSkSignatureBlockHtml(options: {
 
 export function generateSkHtml(data: SkGeneratorData): string {
   const {
-    nomorSurat = "10/SMK-BAYHI/SK/VII/2026",
+    nomorSurat = "800/010/SMK-BAYHI/XII/2026",
     tentang,
     tahunAjaran = "2026/2027",
     menimbang = [],

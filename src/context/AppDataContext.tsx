@@ -30,7 +30,12 @@ import {
   TTD_KEPSEK_DATA_URL,
   STEMPEL_SEKOLAH_DATA_URL,
 } from "@/lib/seedData";
-import { generateNomorSurat, getBulanRomawi } from "@/lib/utils";
+import {
+  generateNomorSurat,
+  getBulanRomawi,
+  extractKodeKlasifikasiFromNomor,
+  extractNoUrutFromNomor,
+} from "@/lib/utils";
 import { supabase, isSupabaseConfigured } from "@/lib/supabaseClient";
 import { cloudSync } from "@/lib/supabaseSync";
 import {
@@ -77,7 +82,11 @@ interface AppDataContextType {
   resetSchoolSettings: () => Promise<void> | void;
 
   // Actions: Surat Keluar
-  addSuratKeluar: (data: Omit<SuratKeluar, "id" | "no_urut" | "nomor_surat" | "bulan_romawi" | "tahun" | "created_at">) => SuratKeluar;
+  addSuratKeluar: (
+    data: Omit<SuratKeluar, "id" | "no_urut" | "nomor_surat" | "bulan_romawi" | "tahun" | "created_at"> & {
+      nomor_surat?: string;
+    }
+  ) => SuratKeluar;
   updateSuratKeluar: (id: string, partial: Partial<SuratKeluar>) => void;
   approveSuratKeluar: (
     id: string,
@@ -937,24 +946,37 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
   // Surat Keluar Actions
   const addSuratKeluar = (
-    data: Omit<SuratKeluar, "id" | "no_urut" | "nomor_surat" | "bulan_romawi" | "tahun" | "created_at">
+    data: Omit<SuratKeluar, "id" | "no_urut" | "nomor_surat" | "bulan_romawi" | "tahun" | "created_at"> & {
+      nomor_surat?: string;
+    }
   ) => {
-    const currentYear = new Date().getFullYear();
+    const parsedTanggal = data.tanggal_surat ? new Date(data.tanggal_surat + "T00:00:00") : new Date();
+    const refDate = !isNaN(parsedTanggal.getTime()) ? parsedTanggal : new Date();
+    const targetYear = refDate.getFullYear();
+
+    // Satu counter/agenda induk per tahun (TIDAK di-reset berdasarkan kode klasifikasi, hanya reset 001 saat ganti tahun)
     const highestNoUrut = suratKeluar
-      .filter((s) => s.tahun === currentYear)
-      .reduce((max, s) => Math.max(max, s.no_urut || 0), 0);
+      .filter((s) => s.tahun === targetYear)
+      .reduce((max, s) => {
+        const seq = s.no_urut || extractNoUrutFromNomor(s.nomor_surat) || 0;
+        return Math.max(max, seq);
+      }, 0);
+
     const nextNoUrut = highestNoUrut + 1;
-    const now = new Date();
-    const romawi = getBulanRomawi(now.getMonth() + 1);
-    const nomor = generateNomorSurat(nextNoUrut, now, data.jenis_surat);
+    const romawi = getBulanRomawi(refDate.getMonth() + 1);
+    const kode = data.kode_klasifikasi || extractKodeKlasifikasiFromNomor(data.nomor_surat) || "000";
+    const customNomor = data.nomor_surat?.trim();
+    const nomor = customNomor || generateNomorSurat(nextNoUrut, refDate, kode);
+    const effectiveNoUrut = customNomor ? extractNoUrutFromNomor(customNomor) || nextNoUrut : nextNoUrut;
 
     const newItem: SuratKeluar = {
       ...data,
       id: "sk-" + Date.now(),
-      no_urut: nextNoUrut,
+      kode_klasifikasi: kode,
+      no_urut: effectiveNoUrut,
       nomor_surat: nomor,
       bulan_romawi: romawi,
-      tahun: currentYear,
+      tahun: targetYear,
       created_at: new Date().toISOString(),
     };
 

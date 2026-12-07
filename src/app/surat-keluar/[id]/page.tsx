@@ -5,7 +5,13 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/context/AuthContext";
 import { useAppData } from "@/context/AppDataContext";
-import { formatIndonesianDate, getStatusSuratKeluarBadge } from "@/lib/utils";
+import {
+  formatIndonesianDate,
+  getStatusSuratKeluarBadge,
+  getKodeKlasifikasiInfo,
+  extractKodeKlasifikasiFromNomor,
+} from "@/lib/utils";
+import { exportSuratKeluarToWord } from "@/lib/wordExport";
 import { OfficialKopSurat } from "@/components/kop-surat/OfficialKopSurat";
 import { OfficialFooterSurat } from "@/components/kop-surat/OfficialFooterSurat";
 import { DigitalSignatureModal } from "@/components/signature/DigitalSignatureModal";
@@ -176,7 +182,7 @@ export default function SuratKeluarDetailPage() {
             Kirim ke WhatsApp
           </button>
 
-          {/* Print / Download Button */}
+          {/* Print / Download PDF Button */}
           <Link
             href={`/surat-keluar/${surat.id}/print`}
             target="_blank"
@@ -185,6 +191,17 @@ export default function SuratKeluarDetailPage() {
             <Printer className="w-4 h-4 text-brand-700" />
             Cetak / Download PDF Resmi
           </Link>
+
+          {/* Download Word (.doc) Button */}
+          <button
+            type="button"
+            onClick={() => exportSuratKeluarToWord(surat, schoolSettings)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-white hover:bg-blue-50 text-blue-800 border border-blue-200 text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer"
+            title="Unduh Dokumen Surat dalam Format Microsoft Word (.doc)"
+          >
+            <Download className="w-4 h-4 text-blue-700" />
+            Download Word (.doc)
+          </button>
 
           {/* Kepala Sekolah Approval & Signature Trigger */}
           {isKepsek && surat.status === "menunggu_persetujuan" && (
@@ -217,7 +234,7 @@ export default function SuratKeluarDetailPage() {
 
       {/* Status Bar */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 flex-wrap">
           <span
             className={`text-xs px-3 py-1 rounded-full font-bold border ${badge.color}`}
           >
@@ -226,6 +243,16 @@ export default function SuratKeluarDetailPage() {
           <span className="font-mono text-xs font-bold text-brand-900 bg-brand-50 border border-brand-200 px-2.5 py-0.5 rounded">
             {surat.nomor_surat}
           </span>
+          {(() => {
+            const kode = surat.kode_klasifikasi || extractKodeKlasifikasiFromNomor(surat.nomor_surat);
+            const info = getKodeKlasifikasiInfo(kode);
+            if (!info) return null;
+            return (
+              <span className="text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                Klasifikasi {info.kode}: {info.nama}
+              </span>
+            );
+          })()}
         </div>
 
         <div className="text-xs text-gray-500">

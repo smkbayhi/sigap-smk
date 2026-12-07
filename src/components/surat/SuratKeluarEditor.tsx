@@ -10,8 +10,16 @@ import { supabase, isSupabaseConfigured } from "@/lib/supabaseClient";
 import { mapDbToSuratKeluar } from "@/lib/supabaseSync";
 import { SuratKeluar } from "@/lib/database.types";
 
-import { JenisSuratKeluar, StatusSuratKeluar } from "@/lib/database.types";
-import { generateNomorSurat, formatIndonesianDate, getBulanRomawi } from "@/lib/utils";
+import { JenisSuratKeluar, StatusSuratKeluar, KodeKlasifikasiSurat } from "@/lib/database.types";
+import {
+  generateNomorSurat,
+  formatIndonesianDate,
+  KODE_KLASIFIKASI_OPTIONS,
+  getKodeKlasifikasiInfo,
+  extractKodeKlasifikasiFromNomor,
+  extractNoUrutFromNomor,
+  suggestKodeKlasifikasi,
+} from "@/lib/utils";
 import { OfficialKopSurat } from "@/components/kop-surat/OfficialKopSurat";
 import { OfficialFooterSurat } from "@/components/kop-surat/OfficialFooterSurat";
 import { SuratSignatureBlock } from "@/components/surat/SuratSignatureBlock";
@@ -219,25 +227,30 @@ export function SuratKeluarEditor({ mode = "create", initialSuratId }: SuratKelu
   // Form core states
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>("undangan-pembekalan-pkl");
   const [jenisSurat, setJenisSurat] = useState<JenisSuratKeluar>("surat_undangan");
+  const [kodeKlasifikasi, setKodeKlasifikasi] = useState<KodeKlasifikasiSurat>("400");
+  const [tanggalSurat, setTanggalSurat] = useState(new Date().toISOString().split("T")[0]);
 
-  // Auto Number: [No_Urut]/SMK-BAYHI/[Bulan_Romawi]/[Tahun]
-  const currentYear = new Date().getFullYear();
-  const currentMonthRomawi = getBulanRomawi(new Date().getMonth() + 1);
+  // Auto Number: [Kode_Klasifikasi]/[Nomor_Urut]/SMK-BAYHI/[Bulan_Romawi]/[Tahun]
+  // Nomor urut berjalan dari satu counter/agenda induk per tahun (TIDAK reset per kode klasifikasi, hanya reset 001 saat pergantian tahun)
+  const parsedTanggal = tanggalSurat ? new Date(tanggalSurat + "T00:00:00") : new Date();
+  const refDate = !isNaN(parsedTanggal.getTime()) ? parsedTanggal : new Date();
+  const currentYear = refDate.getFullYear();
   const highestNoUrut = suratKeluar
     .filter((s) => s.tahun === currentYear)
-    .reduce((max, s) => Math.max(max, s.no_urut || 0), 0);
+    .reduce((max, s) => {
+      const seq = s.no_urut || extractNoUrutFromNomor(s.nomor_surat) || 0;
+      return Math.max(max, seq);
+    }, 0);
   const nextNoUrut = highestNoUrut + 1;
-  const previewNomorSurat = generateNomorSurat(nextNoUrut, new Date(), jenisSurat);
+  const previewNomorSurat = generateNomorSurat(nextNoUrut, refDate, kodeKlasifikasi);
 
   const effectiveNomorSurat = customNomorSurat.trim() || previewNomorSurat;
-
 
   const [kopVariant, setKopVariant] = useState<TemplateKopSurat>("tradisional");
   const [layoutFormat, setLayoutFormat] = useState<LayoutFormatSurat>("korespondensi");
   const [judulSurat, setJudulSurat] = useState("");
   const [perihal, setPerihal] = useState("Undangan Pembekalan PKL");
   const [tujuan, setTujuan] = useState("Direktur Pendidikan Bayt Al-Hikmah");
-  const [tanggalSurat, setTanggalSurat] = useState(new Date().toISOString().split("T")[0]);
   const [lampiran, setLampiran] = useState("-");
 
   // Core content
@@ -434,6 +447,13 @@ export function SuratKeluarEditor({ mode = "create", initialSuratId }: SuratKelu
 
       // Parse metadata and body
       const parsed = parseLetterContent(surat.isi_surat || "");
+      const detectedKode =
+        (surat.kode_klasifikasi as KodeKlasifikasiSurat) ||
+        (parsed.meta?.kodeKlasifikasi as KodeKlasifikasiSurat) ||
+        extractKodeKlasifikasiFromNomor(surat.nomor_surat) ||
+        suggestKodeKlasifikasi(undefined, surat.jenis_surat);
+      setKodeKlasifikasi(detectedKode);
+
       if (parsed.meta) {
         if (parsed.meta.layout) setLayoutFormat(parsed.meta.layout);
         if (parsed.meta.judul) setJudulSurat(parsed.meta.judul);
@@ -514,6 +534,7 @@ export function SuratKeluarEditor({ mode = "create", initialSuratId }: SuratKelu
   const handleApplyTemplate = (tmpl: LetterTemplateItem) => {
     setSelectedTemplateId(tmpl.id);
     setJenisSurat(tmpl.jenis);
+    setKodeKlasifikasi(suggestKodeKlasifikasi(tmpl.id, tmpl.jenis));
     setLayoutFormat(tmpl.layout);
     setJudulSurat(tmpl.judulSurat);
     setPerihal(tmpl.perihal);
@@ -690,6 +711,7 @@ export function SuratKeluarEditor({ mode = "create", initialSuratId }: SuratKelu
       tipeTabel,
       tembusan: tembusanList.filter(Boolean),
       kopVariant,
+      kodeKlasifikasi,
     });
 
     const completePayloadHtml = `${metaHeader}\n${bodyHtml}`;
@@ -697,6 +719,7 @@ export function SuratKeluarEditor({ mode = "create", initialSuratId }: SuratKelu
     if (isEditMode && initialSuratId) {
       updateSuratKeluar(initialSuratId, {
         nomor_surat: effectiveNomorSurat,
+        kode_klasifikasi: kodeKlasifikasi,
         jenis_surat: jenisSurat,
         perihal: perihal.trim(),
         tujuan: tujuan.trim() || (layoutFormat === "judul_tengah" ? "Pihak yang Berkepentingan" : "-"),
@@ -715,6 +738,8 @@ export function SuratKeluarEditor({ mode = "create", initialSuratId }: SuratKelu
 
     const created = addSuratKeluar({
       jenis_surat: jenisSurat,
+      kode_klasifikasi: kodeKlasifikasi,
+      nomor_surat: customNomorSurat.trim() || undefined,
       perihal: perihal.trim(),
       tujuan: (tujuan.trim() || (layoutFormat === "judul_tengah" ? "Pihak yang Berkepentingan" : "-")),
       tanggal_surat: tanggalSurat,
@@ -737,6 +762,7 @@ export function SuratKeluarEditor({ mode = "create", initialSuratId }: SuratKelu
     if (cardId === "surat-kosong") {
       setSelectedTemplateId("");
       setJenisSurat("surat_undangan");
+      setKodeKlasifikasi("000");
       setLayoutFormat("korespondensi");
       setJudulSurat("");
       setPerihal("");
@@ -936,9 +962,9 @@ export function SuratKeluarEditor({ mode = "create", initialSuratId }: SuratKelu
             </div>
 
             <div className="flex items-center gap-2">
-              <span className="text-xs text-gray-500 hidden sm:inline-block">Format Nomor Baku:</span>
+              <span className="text-xs text-gray-500 hidden sm:inline-block">Preview Nomor Surat:</span>
               <div className="text-xs text-brand-900 font-mono font-bold bg-brand-50 border border-brand-200 px-3 py-1.5 rounded-xl">
-                {previewNomorSurat}
+                {effectiveNomorSurat}
               </div>
             </div>
           </div>
@@ -958,12 +984,12 @@ export function SuratKeluarEditor({ mode = "create", initialSuratId }: SuratKelu
                       Editor Draf Surat Keluar
                     </h2>
                     <p className="text-xs text-gray-500">
-                      Format baku disesuaikan dengan Arsip Surat SMK Bayt Al-Hikmah Tahun 2026.
+                      Standar Tata Naskah Dinas SMK Bayt Al-Hikmah ([Kode]/[Urut]/SMK-BAYHI/[Bulan]/[Tahun]).
                     </p>
                   </div>
                 </div>
                 <span className="text-[11px] font-mono font-bold bg-brand-50 text-brand-900 border border-brand-200 px-2.5 py-1 rounded-md hidden sm:inline-block">
-                  {previewNomorSurat}
+                  {effectiveNomorSurat}
                 </span>
               </div>
 
@@ -1116,12 +1142,54 @@ export function SuratKeluarEditor({ mode = "create", initialSuratId }: SuratKelu
                 </div>
               )}
 
+              {/* Kode Klasifikasi Surat */}
+              <div className="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200/80 space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <label className="block text-xs font-bold text-emerald-950">
+                    Kode Klasifikasi Surat (Tata Naskah Dinas) <span className="text-rose-500">*</span>:
+                  </label>
+                  <span className="text-[10px] font-mono font-bold text-emerald-800 bg-white border border-emerald-200 px-2 py-0.5 rounded-md">
+                    Agenda Induk {currentYear}: Urut #{String(nextNoUrut).padStart(3, "0")}
+                  </span>
+                </div>
+                <select
+                  value={kodeKlasifikasi}
+                  onChange={(e) => setKodeKlasifikasi(e.target.value as KodeKlasifikasiSurat)}
+                  className="w-full text-xs font-semibold rounded-xl border border-emerald-300 bg-white px-3 py-2.5 text-gray-900 focus:ring-2 focus:ring-emerald-500 focus:outline-hidden cursor-pointer"
+                >
+                  {KODE_KLASIFIKASI_OPTIONS.map((opt) => (
+                    <option key={opt.kode} value={opt.kode}>
+                      {opt.kode} : {opt.nama} ({opt.deskripsi})
+                    </option>
+                  ))}
+                </select>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[10.5px] text-emerald-900/90">
+                  <span>
+                    <strong>Cakupan {kodeKlasifikasi}:</strong> {getKodeKlasifikasiInfo(kodeKlasifikasi)?.deskripsi}
+                  </span>
+                  <span className="text-[10px] text-emerald-700 font-medium shrink-0">
+                    *Nomor urut terus berlanjut lintas klasifikasi &amp; reset ke 001 tiap ganti tahun.
+                  </span>
+                </div>
+              </div>
+
               {/* Nomor & Tanggal */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">
-                    Nomor Surat (Otomatis):
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-bold text-gray-700">
+                      Preview / Nomor Surat (Otomatis):
+                    </label>
+                    {!isEditMode && customNomorSurat.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => setCustomNomorSurat("")}
+                        className="text-[10px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                      >
+                        Reset Otomatis
+                      </button>
+                    )}
+                  </div>
                   <input
                     type="text"
                     value={customNomorSurat || (isEditMode ? "" : previewNomorSurat)}
@@ -1129,8 +1197,10 @@ export function SuratKeluarEditor({ mode = "create", initialSuratId }: SuratKelu
                     placeholder={previewNomorSurat}
                     className="w-full text-xs font-mono font-bold bg-white border border-slate-300 rounded-xl px-3 py-2 text-brand-950 focus:ring-2 focus:ring-brand-500"
                   />
-                  <p className="text-[10px] text-gray-400 mt-0.5">
-                    {isEditMode ? "Nomor surat tersimpan (dapat dikoreksi jika diperlukan)." : "Nomor urut baku otomatis. Dapat disesuaikan bila perlu."}
+                  <p className="text-[10px] text-gray-500 mt-0.5">
+                    {isEditMode
+                      ? "Nomor surat tersimpan (nomor lama tetap aman dan tidak berubah otomatis)."
+                      : `Format aktif: ${previewNomorSurat}`}
                   </p>
                 </div>
                 <div>

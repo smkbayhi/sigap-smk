@@ -1,6 +1,15 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import { BidangStruktural, TingkatUrgensi, StatusSuratKeluar, StatusDisposisi, StatusRKT, StatusKetercapaian, JenisSuratKeluar } from "./database.types";
+import {
+  BidangStruktural,
+  TingkatUrgensi,
+  StatusSuratKeluar,
+  StatusDisposisi,
+  StatusRKT,
+  StatusKetercapaian,
+  JenisSuratKeluar,
+  KodeKlasifikasiSurat,
+} from "./database.types";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -56,14 +65,115 @@ export function formatIndonesianDateTime(dateStr: string | Date): string {
   }
 }
 
-export function generateNomorSurat(noUrut: number, date: Date = new Date(), jenis?: string): string {
+export interface KodeKlasifikasiOption {
+  kode: KodeKlasifikasiSurat;
+  nama: string;
+  deskripsi: string;
+}
+
+export const KODE_KLASIFIKASI_OPTIONS: KodeKlasifikasiOption[] = [
+  {
+    kode: "000",
+    nama: "Umum & Ketatausahaan",
+    deskripsi: "Undangan rapat umum/komite, edaran umum, MoU DUDI, peminjaman sarana",
+  },
+  {
+    kode: "400",
+    nama: "Pendidikan & Kesiswaan",
+    deskripsi: "Surat keterangan aktif, mutasi siswa, PKL/Prakerin, UKK, SKL, lomba, kurikulum, sarpras",
+  },
+  {
+    kode: "800",
+    nama: "Kepegawaian / PTK",
+    deskripsi: "Surat Tugas guru/staf, SK pembagian tugas, SK panitia, cuti, SPPD",
+  },
+  {
+    kode: "900",
+    nama: "Keuangan",
+    deskripsi: "Administrasi dana BOS, pengajuan anggaran, LPJ keuangan",
+  },
+];
+
+export function getKodeKlasifikasiInfo(kode?: string): KodeKlasifikasiOption | undefined {
+  if (!kode) return undefined;
+  return KODE_KLASIFIKASI_OPTIONS.find((item) => item.kode === kode.trim());
+}
+
+export function extractKodeKlasifikasiFromNomor(nomorSurat?: string): KodeKlasifikasiSurat | undefined {
+  if (!nomorSurat) return undefined;
+  const match = nomorSurat.trim().match(/^(000|400|800|900)\/\d{1,4}\/SMK-BAYHI/i);
+  return match ? (match[1] as KodeKlasifikasiSurat) : undefined;
+}
+
+export function extractNoUrutFromNomor(nomorSurat?: string): number | null {
+  if (!nomorSurat) return null;
+  const trimmed = nomorSurat.trim();
+  const newFormatMatch = trimmed.match(/^(?:000|400|800|900)\/(\d{1,4})\//);
+  if (newFormatMatch) {
+    const parsed = parseInt(newFormatMatch[1], 10);
+    return isNaN(parsed) ? null : parsed;
+  }
+  const oldFormatMatch = trimmed.match(/^(\d{1,4})\//);
+  if (oldFormatMatch) {
+    const parsed = parseInt(oldFormatMatch[1], 10);
+    return isNaN(parsed) ? null : parsed;
+  }
+  return null;
+}
+
+export function suggestKodeKlasifikasi(templateId?: string, jenisSurat?: string): KodeKlasifikasiSurat {
+  if (templateId) {
+    if (
+      templateId === "surat-tugas-guru" ||
+      templateId === "surat-tugas-sppd-resmi" ||
+      templateId === "sk-tim-supervisi" ||
+      templateId === "surat-peringatan-presensi-guru"
+    ) {
+      return "800";
+    }
+    if (templateId === "permohonan-biaya-catering-pkl" || templateId === "surat-kuasa-bank-jatim") {
+      return "900";
+    }
+    if (
+      templateId === "undangan-pembekalan-pkl" ||
+      templateId === "permohonan-outing-class" ||
+      templateId === "rekomendasi-siswa-kolektif" ||
+      templateId === "keterangan-siswa-eligible" ||
+      templateId === "keterangan-beasiswa-spp" ||
+      templateId === "surat-pengantar-cabdin" ||
+      templateId === "keterangan-mutasi-keluar-cabdin"
+    ) {
+      return "400";
+    }
+    if (templateId === "permohonan-ruang-laptop-blk" || templateId === "surat-kosong") {
+      return "000";
+    }
+  }
+
+  switch (jenisSurat) {
+    case "surat_tugas":
+    case "surat_keputusan":
+    case "surat_peringatan":
+      return "800";
+    case "surat_keterangan":
+    case "surat_rekomendasi":
+    case "surat_pengantar":
+      return "400";
+    default:
+      return "000";
+  }
+}
+
+export function generateNomorSurat(
+  noUrut: number,
+  date: Date = new Date(),
+  kodeKlasifikasi: KodeKlasifikasiSurat | string = "000"
+): string {
   const pad = String(noUrut).padStart(3, "0");
   const romawi = getBulanRomawi(date.getMonth() + 1);
   const tahun = date.getFullYear();
-  if (jenis === "surat_keputusan") {
-    return `${pad}/SMK-BAYHI/SK/${romawi}/${tahun}`;
-  }
-  return `${pad}/SMK-BAYHI/${romawi}/${tahun}`;
+  const kode = (kodeKlasifikasi || "000").trim();
+  return `${kode}/${pad}/SMK-BAYHI/${romawi}/${tahun}`;
 }
 
 export function getBidangLabel(bidang?: BidangStruktural | string): string {

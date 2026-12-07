@@ -1,5 +1,7 @@
 import { supabase, isSupabaseConfigured } from "./supabaseClient";
 import { INITIAL_USERS } from "./seedData";
+import { extractKodeKlasifikasiFromNomor } from "./utils";
+import { parseLetterMeta } from "./letterTemplates";
 import {
   SuratKeluar,
   SuratMasuk,
@@ -23,12 +25,12 @@ const VALID_JENIS_SURAT = [
   "surat_pengantar",
 ];
 
-export function mapSuratKeluarToDb(item: SuratKeluar) {
+export function mapSuratKeluarToDb(item: SuratKeluar, includeKodeKlasifikasi = true) {
   const safeJenis = VALID_JENIS_SURAT.includes(item.jenis_surat)
     ? item.jenis_surat
     : "surat_pengantar";
 
-  return {
+  const basePayload: Record<string, any> = {
     id: item.id,
     no_urut: item.no_urut,
     nomor_surat: item.nomor_surat,
@@ -51,6 +53,13 @@ export function mapSuratKeluarToDb(item: SuratKeluar) {
     stempel_image_url: item.stempel_image_url || null,
     created_at: item.created_at || new Date().toISOString(),
   };
+
+  if (includeKodeKlasifikasi) {
+    basePayload.kode_klasifikasi =
+      item.kode_klasifikasi || extractKodeKlasifikasiFromNomor(item.nomor_surat) || null;
+  }
+
+  return basePayload;
 }
 
 export function mapDbToSuratKeluar(row: any): SuratKeluar {
@@ -67,10 +76,18 @@ export function mapDbToSuratKeluar(row: any): SuratKeluar {
     detectedJenis = "surat_peringatan";
   }
 
+  const parsedMeta = parseLetterMeta(isi).meta;
+  const detectedKodeKlasifikasi =
+    row.kode_klasifikasi ||
+    parsedMeta.kodeKlasifikasi ||
+    extractKodeKlasifikasiFromNomor(row.nomor_surat) ||
+    undefined;
+
   return {
     id: row.id,
     no_urut: row.no_urut,
     nomor_surat: row.nomor_surat,
+    kode_klasifikasi: detectedKodeKlasifikasi,
     jenis_surat: detectedJenis,
     bulan_romawi: row.bulan_romawi,
     tahun: row.tahun,
@@ -263,7 +280,11 @@ export const cloudSync = {
   async saveSuratKeluar(item: SuratKeluar) {
     if (!isSupabaseConfigured || !supabase) return;
     try {
-      await supabase.from("surat_keluar").upsert(mapSuratKeluarToDb(item));
+      const { error } = await supabase.from("surat_keluar").upsert(mapSuratKeluarToDb(item, true));
+      if (error && (error.message?.includes("kode_klasifikasi") || error.code === "PGRST204")) {
+        // Fallback if remote Supabase table has not added kode_klasifikasi column yet
+        await supabase.from("surat_keluar").upsert(mapSuratKeluarToDb(item, false));
+      }
     } catch (e) {
       console.warn("Sync surat_keluar failed:", e);
     }

@@ -82,9 +82,12 @@ export type JenisSuratKeluar =
 
 export type StatusSuratKeluar = 'draft' | 'menunggu_persetujuan' | 'disetujui' | 'ditolak';
 
+export type KodeKlasifikasiSurat = '000' | '400' | '800' | '900';
+
 export interface SuratKeluar {
   id: string;
   nomor_surat: string;
+  kode_klasifikasi?: KodeKlasifikasiSurat | string;
   no_urut: number;
   bulan_romawi: string;
   tahun: number;

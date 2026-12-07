@@ -28,6 +28,7 @@ export interface LetterMetaConfig {
   tipeTabel: TipeTabelSurat;
   tembusan: string[];
   kopVariant?: TemplateKopSurat;
+  kodeKlasifikasi?: string;
 }
 
 export interface LetterTemplateItem {
@@ -126,6 +127,7 @@ export function parseLetterMeta(rawHtml: string): {
         tipeTabel: parsed.tipeTabel || "none",
         tembusan: Array.isArray(parsed.tembusan) ? parsed.tembusan : [],
         kopVariant: parsed.kopVariant === "modern_2027" ? "modern_2027" : "tradisional",
+        kodeKlasifikasi: parsed.kodeKlasifikasi || undefined,
       },
     };
   } catch (e) {

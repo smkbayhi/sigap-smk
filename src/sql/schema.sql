@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS master_perspektif (
 CREATE TABLE IF NOT EXISTS surat_keluar (
     id VARCHAR(64) PRIMARY KEY,
     nomor_surat VARCHAR(100) UNIQUE NOT NULL,
+    kode_klasifikasi VARCHAR(16),
     no_urut INTEGER NOT NULL,
     bulan_romawi VARCHAR(8) NOT NULL,
     tahun INTEGER NOT NULL,

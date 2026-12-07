@@ -504,7 +504,7 @@ export default function MasterKopSuratPage() {
                 <tr>
                   <td className="w-20 py-0.5">Nomor</td>
                   <td className="w-3 py-0.5">:</td>
-                  <td className="py-0.5 font-medium">012/SMK-BAYHI/XI/2026</td>
+                  <td className="py-0.5 font-medium">400/012/SMK-BAYHI/XII/2026</td>
                 </tr>
                 <tr>
                   <td className="py-0.5">Lampiran</td>

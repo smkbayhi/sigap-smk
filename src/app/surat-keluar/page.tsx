@@ -8,7 +8,11 @@ import {
   formatIndonesianDate,
   getStatusSuratKeluarBadge,
   getJenisSuratKeluarLabel,
+  KODE_KLASIFIKASI_OPTIONS,
+  getKodeKlasifikasiInfo,
+  extractKodeKlasifikasiFromNomor,
 } from "@/lib/utils";
+import { exportSuratKeluarToWord } from "@/lib/wordExport";
 import {
   Send,
   PlusCircle,
@@ -34,13 +38,17 @@ export default function SuratKeluarPage() {
     approveSuratKeluar,
     rejectSuratKeluar,
     deleteSuratKeluar,
+    schoolSettings,
   } = useAppData();
 
   const [searchTerm, setSearchTerm] = useState("");
   const [filterStatus, setFilterStatus] = useState<string>("semua");
+  const [filterKlasifikasi, setFilterKlasifikasi] = useState<string>("semua");
   const [selectedSuratForSignature, setSelectedSuratForSignature] = useState<SuratKeluar | null>(null);
 
   const filteredSurat = suratKeluar.filter((item) => {
+    const itemKode = item.kode_klasifikasi || extractKodeKlasifikasiFromNomor(item.nomor_surat) || "";
+
     const matchSearch =
       item.nomor_surat.toLowerCase().includes(searchTerm.toLowerCase()) ||
       item.perihal.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -49,7 +57,10 @@ export default function SuratKeluarPage() {
     const matchStatus =
       filterStatus === "semua" ? true : item.status === filterStatus;
 
-    return matchSearch && matchStatus;
+    const matchKlasifikasi =
+      filterKlasifikasi === "semua" ? true : itemKode === filterKlasifikasi;
+
+    return matchSearch && matchStatus && matchKlasifikasi;
   });
 
   return (
@@ -66,7 +77,7 @@ export default function SuratKeluarPage() {
             </h1>
           </div>
           <p className="text-xs text-gray-500 mt-1">
-            Penomoran otomatis format baku <code>[No]/SMK-BAH/[Bulan]/[Tahun]</code>, draf TU, dan pembubuhan TTD digital Kepala Sekolah.
+            Penomoran otomatis standar Tata Naskah Dinas <code>[Kode]/[Urut]/SMK-BAYHI/[Bulan]/[Tahun]</code>, draf TU, dan pembubuhan TTD digital Kepala Sekolah.
           </p>
         </div>
 
@@ -82,16 +93,32 @@ export default function SuratKeluarPage() {
       </div>
 
       {/* Filter and Search Bar */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col md:flex-row gap-3 items-center justify-between">
-        <div className="relative w-full md:w-80">
-          <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            placeholder="Cari nomor surat, perihal, atau tujuan..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full text-xs pl-9 pr-3 py-2 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-brand-500"
-          />
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col lg:flex-row gap-3 items-center justify-between">
+        <div className="flex flex-col sm:flex-row items-center gap-2.5 w-full lg:w-auto">
+          <div className="relative w-full sm:w-72">
+            <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              placeholder="Cari nomor surat, perihal, atau tujuan..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full text-xs pl-9 pr-3 py-2 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-brand-500"
+            />
+          </div>
+
+          <select
+            value={filterKlasifikasi}
+            onChange={(e) => setFilterKlasifikasi(e.target.value)}
+            className="w-full sm:w-auto text-xs font-semibold px-3 py-2 rounded-xl border border-gray-200 bg-slate-50 text-gray-700 focus:outline-none focus:ring-2 focus:ring-brand-500 cursor-pointer"
+            title="Filter berdasarkan Kode Klasifikasi Surat"
+          >
+            <option value="semua">Semua Klasifikasi</option>
+            {KODE_KLASIFIKASI_OPTIONS.map((opt) => (
+              <option key={opt.kode} value={opt.kode}>
+                {opt.kode} - {opt.nama}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div className="flex items-center gap-2 w-full md:w-auto overflow-x-auto pb-1 md:pb-0">
@@ -143,6 +170,8 @@ export default function SuratKeluarPage() {
               ) : (
                 filteredSurat.map((surat) => {
                   const badge = getStatusSuratKeluarBadge(surat.status);
+                  const kodeKlasifikasi = surat.kode_klasifikasi || extractKodeKlasifikasiFromNomor(surat.nomor_surat);
+                  const klasifikasiInfo = getKodeKlasifikasiInfo(kodeKlasifikasi);
                   return (
                     <tr key={surat.id} className="hover:bg-slate-50/80 transition-colors">
                       {/* Nomor Surat & Jenis */}
@@ -150,6 +179,13 @@ export default function SuratKeluarPage() {
                         <div className="font-mono font-bold text-brand-900 bg-brand-50 px-2 py-0.5 rounded border border-brand-200 inline-block">
                           {surat.nomor_surat}
                         </div>
+                        {klasifikasiInfo && (
+                          <div className="mt-1">
+                            <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                              {klasifikasiInfo.kode} • {klasifikasiInfo.nama}
+                            </span>
+                          </div>
+                        )}
                         <div className="text-[11px] text-gray-500 mt-1 capitalize font-medium">
                           {getJenisSuratKeluarLabel(surat.jenis_surat)}
                         </div>
@@ -236,6 +272,16 @@ export default function SuratKeluarPage() {
                           >
                             <Printer className="w-4 h-4" />
                           </Link>
+
+                          {/* Export Word (.doc) */}
+                          <button
+                            type="button"
+                            onClick={() => exportSuratKeluarToWord(surat, schoolSettings)}
+                            className="p-1.5 text-gray-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                            title="Unduh Format Word (.doc)"
+                          >
+                            <FileText className="w-4 h-4" />
+                          </button>
 
                           {/* TTD Button (Kepala Sekolah) */}
                           {isKepsek && surat.status === "menunggu_persetujuan" && (
