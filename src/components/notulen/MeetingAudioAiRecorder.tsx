@@ -76,12 +76,26 @@ export default function MeetingAudioAiRecorder({
 
   // Refs
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const timerIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const speechRecognitionRef = useRef<any>(null);
+  const shouldRecognizeRef = useRef<boolean>(false);
+  const committedTranscriptRef = useRef<string>("");
+  const interimTranscriptRef = useRef<string>("");
+  const lastFinalizedIndexRef = useRef<number>(-1);
+  const lastSpeechActivityRef = useRef<number>(0);
+  const srRestartTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const srWatchdogIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const wakeLockRef = useRef<any>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [speechStatus, setSpeechStatus] = useState<
+    "idle" | "listening" | "reconnecting" | "unsupported" | "error"
+  >("idle");
+  const [speechStatusNote, setSpeechStatusNote] = useState<string>("");
 
   // Load custom Gemini API key from localStorage on mount
   useEffect(() => {
@@ -131,15 +145,284 @@ export default function MeetingAudioAiRecorder({
     });
   };
 
+  const foldInterimToCommitted = () => {
+    const interim = interimTranscriptRef.current.trim();
+    if (interim) {
+      committedTranscriptRef.current = [committedTranscriptRef.current.trim(), interim]
+        .filter(Boolean)
+        .join(" ");
+      interimTranscriptRef.current = "";
+      setLiveTranscript(committedTranscriptRef.current);
+    }
+  };
+
+  const stopSpeechRecognitionEngine = () => {
+    if (srRestartTimeoutRef.current) {
+      clearTimeout(srRestartTimeoutRef.current);
+      srRestartTimeoutRef.current = null;
+    }
+    if (srWatchdogIntervalRef.current) {
+      clearInterval(srWatchdogIntervalRef.current);
+      srWatchdogIntervalRef.current = null;
+    }
+    if (speechRecognitionRef.current) {
+      const activeRecognition = speechRecognitionRef.current;
+      speechRecognitionRef.current = null;
+      try {
+        activeRecognition.onend = null;
+        activeRecognition.onerror = null;
+        activeRecognition.onresult = null;
+        activeRecognition.stop();
+      } catch (e) {
+        // ignore
+      }
+    }
+    foldInterimToCommitted();
+  };
+
+  const requestWakeLock = async () => {
+    try {
+      const nav = navigator as any;
+      if (nav?.wakeLock?.request && !wakeLockRef.current) {
+        wakeLockRef.current = await nav.wakeLock.request("screen");
+      }
+    } catch {
+      // Ignore if browser/OS denies WakeLock
+    }
+  };
+
+  const releaseWakeLock = async () => {
+    try {
+      if (wakeLockRef.current) {
+        await wakeLockRef.current.release();
+        wakeLockRef.current = null;
+      }
+    } catch {
+      wakeLockRef.current = null;
+    }
+  };
+
+  const startSpeechRecognitionEngine = () => {
+    const SpeechRecognition =
+      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+
+    if (!SpeechRecognition) {
+      setSpeechStatus("unsupported");
+      setSpeechStatusNote(
+        "Browser ini tidak mendukung transkrip langsung, tetapi audio rapat tetap direkam."
+      );
+      return;
+    }
+
+    // Clear previous instance cleanly without clearing shouldRecognizeRef
+    if (srRestartTimeoutRef.current) {
+      clearTimeout(srRestartTimeoutRef.current);
+      srRestartTimeoutRef.current = null;
+    }
+    if (speechRecognitionRef.current) {
+      const prev = speechRecognitionRef.current;
+      speechRecognitionRef.current = null;
+      try {
+        prev.onend = null;
+        prev.onerror = null;
+        prev.onresult = null;
+        prev.abort();
+      } catch {
+        // ignore
+      }
+    }
+
+    let restartDelayMs = 300;
+    lastFinalizedIndexRef.current = -1;
+    lastSpeechActivityRef.current = Date.now();
+
+    try {
+      const recognition = new SpeechRecognition();
+      recognition.lang = "id-ID";
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 1;
+
+      recognition.onstart = () => {
+        if (!shouldRecognizeRef.current) return;
+        setSpeechStatus("listening");
+        setSpeechStatusNote("");
+        lastSpeechActivityRef.current = Date.now();
+      };
+
+      recognition.onresult = (event: any) => {
+        lastSpeechActivityRef.current = Date.now();
+        setSpeechStatus("listening");
+        setSpeechStatusNote("");
+
+        let newlyFinalized = "";
+        let currentInterim = "";
+        const startIdx = typeof event.resultIndex === "number" ? event.resultIndex : 0;
+
+        for (let i = startIdx; i < event.results.length; i++) {
+          const result = event.results[i];
+          const chunk = result?.[0]?.transcript?.trim() || "";
+          if (!chunk) continue;
+
+          if (result.isFinal) {
+            if (i > lastFinalizedIndexRef.current) {
+              newlyFinalized += (newlyFinalized ? " " : "") + chunk;
+              lastFinalizedIndexRef.current = i;
+            }
+          } else {
+            currentInterim += (currentInterim ? " " : "") + chunk;
+          }
+        }
+
+        if (newlyFinalized) {
+          committedTranscriptRef.current = [
+            committedTranscriptRef.current.trim(),
+            newlyFinalized,
+          ]
+            .filter(Boolean)
+            .join(" ");
+        }
+        interimTranscriptRef.current = currentInterim;
+
+        const combined = [
+          committedTranscriptRef.current.trim(),
+          interimTranscriptRef.current.trim(),
+        ]
+          .filter(Boolean)
+          .join(" ");
+        setLiveTranscript(combined);
+      };
+
+      recognition.onerror = (err: any) => {
+        const code = err?.error || "";
+        console.warn("Speech recognition event:", code, err);
+
+        if (
+          code === "not-allowed" ||
+          code === "service-not-allowed" ||
+          code === "audio-capture"
+        ) {
+          shouldRecognizeRef.current = false;
+          setSpeechStatus("error");
+          setSpeechStatusNote(
+            "Layanan transkrip teks terblokir/terputus, namun audio rapat tetap direkam."
+          );
+        } else if (code === "network") {
+          restartDelayMs = 1500;
+          if (shouldRecognizeRef.current) {
+            setSpeechStatus("reconnecting");
+            setSpeechStatusNote("Koneksi transkrip sempat terputus, menyambung ulang...");
+          }
+        }
+        // "no-speech" and "aborted" are normal pauses/restarts — let onend auto-reconnect
+      };
+
+      recognition.onend = () => {
+        if (speechRecognitionRef.current === recognition) {
+          speechRecognitionRef.current = null;
+        }
+        foldInterimToCommitted();
+
+        if (shouldRecognizeRef.current) {
+          setSpeechStatus("reconnecting");
+          srRestartTimeoutRef.current = setTimeout(() => {
+            if (shouldRecognizeRef.current) {
+              startSpeechRecognitionEngine();
+            }
+          }, restartDelayMs);
+        }
+      };
+
+      recognition.start();
+      speechRecognitionRef.current = recognition;
+    } catch (srErr) {
+      console.warn("Speech recognition failed to start:", srErr);
+      if (shouldRecognizeRef.current) {
+        setSpeechStatus("reconnecting");
+        srRestartTimeoutRef.current = setTimeout(() => {
+          if (shouldRecognizeRef.current) {
+            startSpeechRecognitionEngine();
+          }
+        }, 1200);
+      }
+    }
+
+    // Watchdog: recover automatically if browser SpeechRecognition hangs silently without onend
+    if (!srWatchdogIntervalRef.current) {
+      srWatchdogIntervalRef.current = setInterval(() => {
+        if (!shouldRecognizeRef.current) return;
+        const idleMs = Date.now() - lastSpeechActivityRef.current;
+        if (idleMs > 45000) {
+          lastSpeechActivityRef.current = Date.now();
+          setSpeechStatus("reconnecting");
+          setSpeechStatusNote("Menyegarkan pendeteksi suara otomatis...");
+          if (speechRecognitionRef.current) {
+            try {
+              speechRecognitionRef.current.abort();
+            } catch {
+              startSpeechRecognitionEngine();
+            }
+          } else {
+            startSpeechRecognitionEngine();
+          }
+        }
+      }, 10000);
+    }
+  };
+
+  const manualRestartSpeechRecognition = () => {
+    if (recordingStatus !== "recording") return;
+    shouldRecognizeRef.current = true;
+    setSpeechStatus("reconnecting");
+    setSpeechStatusNote("Menyambung ulang transkrip suara...");
+    foldInterimToCommitted();
+    startSpeechRecognitionEngine();
+  };
+
+  // Cleanup active mic, speech recognizer, timers, and wake lock on unmount
+  useEffect(() => {
+    return () => {
+      shouldRecognizeRef.current = false;
+      if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
+      stopSpeechRecognitionEngine();
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      }
+      releaseWakeLock();
+    };
+  }, []);
+
   // 1. START LIVE RECORDING
   const startRecording = async () => {
     setErrorMessage(null);
     setSuccessMessage(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
       audioChunksRef.current = [];
+      committedTranscriptRef.current = "";
+      interimTranscriptRef.current = "";
+      setLiveTranscript("");
 
-      const mediaRecorder = new MediaRecorder(stream);
+      // Prefer compact speech bitrate so long meetings stay lightweight
+      let mediaRecorder: MediaRecorder;
+      try {
+        const preferredMime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+          ? "audio/webm;codecs=opus"
+          : undefined;
+        mediaRecorder = preferredMime
+          ? new MediaRecorder(stream, { mimeType: preferredMime, audioBitsPerSecond: 32000 })
+          : new MediaRecorder(stream, { audioBitsPerSecond: 32000 });
+      } catch {
+        mediaRecorder = new MediaRecorder(stream);
+      }
       mediaRecorderRef.current = mediaRecorder;
 
       mediaRecorder.ondataavailable = (event) => {
@@ -149,18 +432,22 @@ export default function MeetingAudioAiRecorder({
       };
 
       mediaRecorder.onstop = () => {
-        const audioBlob = new Blob(audioChunksRef.current, { type: "audio/webm" });
+        const audioBlob = new Blob(audioChunksRef.current, {
+          type: mediaRecorder.mimeType || "audio/webm",
+        });
         setAudioBlob(audioBlob);
         const url = URL.createObjectURL(audioBlob);
         setAudioUrl(url);
 
         // Stop all audio tracks
         stream.getTracks().forEach((track) => track.stop());
+        mediaStreamRef.current = null;
       };
 
       mediaRecorder.start(1000); // chunk every 1 second
       setRecordingStatus("recording");
       setRecordDuration(0);
+      requestWakeLock();
 
       // Start duration timer
       if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
@@ -168,35 +455,9 @@ export default function MeetingAudioAiRecorder({
         setRecordDuration((prev) => prev + 1);
       }, 1000);
 
-      // Web Speech API for Realtime Indonesian Live Transcript
-      const SpeechRecognition =
-        (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-
-      if (SpeechRecognition) {
-        try {
-          const recognition = new SpeechRecognition();
-          recognition.lang = "id-ID";
-          recognition.continuous = true;
-          recognition.interimResults = true;
-
-          recognition.onresult = (event: any) => {
-            let fullText = "";
-            for (let i = 0; i < event.results.length; i++) {
-              fullText += event.results[i][0].transcript + " ";
-            }
-            setLiveTranscript(fullText.trim());
-          };
-
-          recognition.onerror = (err: any) => {
-            console.warn("Speech recognition error:", err);
-          };
-
-          recognition.start();
-          speechRecognitionRef.current = recognition;
-        } catch (srErr) {
-          console.warn("Speech recognition failed to initialize:", srErr);
-        }
-      }
+      // Start auto-reconnecting Web Speech API for continuous Indonesian Live Transcript
+      shouldRecognizeRef.current = true;
+      startSpeechRecognitionEngine();
     } catch (err: any) {
       console.error("Microphone access error:", err);
       setErrorMessage(
@@ -211,6 +472,10 @@ export default function MeetingAudioAiRecorder({
       mediaRecorderRef.current.pause();
       setRecordingStatus("paused");
       if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
+      shouldRecognizeRef.current = false;
+      stopSpeechRecognitionEngine();
+      setSpeechStatus("idle");
+      setSpeechStatusNote("Rekaman dijeda.");
     }
   };
 
@@ -221,35 +486,51 @@ export default function MeetingAudioAiRecorder({
       timerIntervalRef.current = setInterval(() => {
         setRecordDuration((prev) => prev + 1);
       }, 1000);
+      shouldRecognizeRef.current = true;
+      startSpeechRecognitionEngine();
     }
   };
 
   // 3. STOP RECORDING
   const stopRecording = () => {
     if (mediaRecorderRef.current && recordingStatus !== "idle") {
-      mediaRecorderRef.current.stop();
-      setRecordingStatus("stopped");
+      shouldRecognizeRef.current = false;
+      stopSpeechRecognitionEngine();
       if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
-
-      if (speechRecognitionRef.current) {
-        try {
-          speechRecognitionRef.current.stop();
-        } catch (e) {
-          // ignore
+      try {
+        if (mediaRecorderRef.current.state !== "inactive") {
+          mediaRecorderRef.current.stop();
         }
+      } catch {
+        // ignore
       }
+      setRecordingStatus("stopped");
+      setSpeechStatus("idle");
+      setSpeechStatusNote("");
+      releaseWakeLock();
     }
   };
 
   // 4. RESET RECORDING
   const resetRecording = () => {
+    shouldRecognizeRef.current = false;
+    stopSpeechRecognitionEngine();
     if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
       try {
         mediaRecorderRef.current.stop();
       } catch (e) {}
     }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    }
+    releaseWakeLock();
+    committedTranscriptRef.current = "";
+    interimTranscriptRef.current = "";
     setRecordingStatus("idle");
+    setSpeechStatus("idle");
+    setSpeechStatusNote("");
     setRecordDuration(0);
     setAudioBlob(null);
     setAudioUrl(null);
@@ -412,6 +693,21 @@ export default function MeetingAudioAiRecorder({
       }
     }
 
+    // Vercel Serverless Request Body Limit (~4.5 MB JSON) guard for long meeting audio
+    const MAX_AUDIO_BASE64_CHARS = 3_200_000;
+    let omittedLargeAudio = false;
+    if (activeAudioBase64.length > MAX_AUDIO_BASE64_CHARS) {
+      if (activeTab === "mic" && activeTranscript.length > 15) {
+        activeAudioBase64 = "";
+        omittedLargeAudio = true;
+      } else {
+        setErrorMessage(
+          "Ukuran file audio melebihi batas unggah server (~2,5 MB). Gunakan hasil transkrip teks berjalan, pecah rekaman menjadi beberapa bagian lebih pendek, atau tempel ringkasan catatan."
+        );
+        return;
+      }
+    }
+
     if (!activeTranscript && !activeAudioBase64 && !activeImageBase64) {
       setErrorMessage(
         "Tidak ada data suara, foto catatan kertas, atau transkrip yang dapat diproses. Rekam suara, foto catatan kertas rapat, atau tempel transkrip percakapan."
@@ -440,7 +736,7 @@ export default function MeetingAudioAiRecorder({
       }, 4500);
 
       const controller = new AbortController();
-      const abortTimeout = setTimeout(() => controller.abort(), 15000);
+      const abortTimeout = setTimeout(() => controller.abort(), 45000);
 
       const response = await fetch("/api/notulen/generate-ai", {
         method: "POST",
@@ -462,15 +758,27 @@ export default function MeetingAudioAiRecorder({
       clearTimeout(stepTimer2);
       clearTimeout(stepTimer3);
 
-      const result = await response.json();
+      const rawText = await response.text();
+      let result: any = null;
+      try {
+        result = JSON.parse(rawText);
+      } catch {
+        throw new Error(
+          response.status === 413
+            ? "Ukuran audio terlalu besar untuk dikirim ke server. Gunakan transkrip teks atau pecah rekaman."
+            : `Respons server tidak valid (${response.status}). Silakan coba lagi.`
+        );
+      }
 
-      if (!response.ok || !result.success) {
-        throw new Error(result.error || "Gagal memproses data dengan AI.");
+      if (!response.ok || !result?.success) {
+        throw new Error(result?.error || "Gagal memproses data dengan AI.");
       }
 
       setEngineUsed(result.engine || "SIGAP AI Engine");
       setSuccessMessage(
-        "Berhasil! Notulensi rapat dinas telah di-generate secara otomatis sesuai format resmi dinas."
+        omittedLargeAudio
+          ? "Berhasil! Notulensi disusun otomatis dari transkrip lengkap rapat (rekaman audio berdurasi panjang tetap dapat Anda unduh sebagai arsip)."
+          : "Berhasil! Notulensi rapat dinas telah di-generate secara otomatis sesuai format resmi dinas."
       );
 
       // Invoke parent callback to populate form
@@ -750,34 +1058,81 @@ export default function MeetingAudioAiRecorder({
                     Putar Ulang Hasil Rekaman Rapat:
                   </span>
                 </div>
-                <audio controls src={audioUrl} className="w-full md:w-96 h-9" />
+                <div className="flex flex-col sm:flex-row items-center gap-2 w-full md:w-auto">
+                  <audio controls src={audioUrl} className="w-full md:w-80 h-9" />
+                  <a
+                    href={audioUrl}
+                    download={`rekaman-rapat-${new Date().toISOString().slice(0, 10)}.webm`}
+                    className="shrink-0 px-3 py-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-[11px] font-semibold transition"
+                  >
+                    Unduh Audio
+                  </a>
+                </div>
               </div>
             )}
 
             {/* Live Streaming Speech Transcription Box */}
             <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800">
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <Sparkles className="w-4 h-4 text-emerald-400" />
                   <span className="text-xs font-semibold text-slate-300">
                     Transkrip Suara Berjalan (Realtime Speech-to-Text):
                   </span>
+                  {recordingStatus === "recording" && speechStatus === "listening" && (
+                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                      Aktif Mendengarkan (Auto-Sambung)
+                    </span>
+                  )}
+                  {recordingStatus === "recording" && speechStatus === "reconnecting" && (
+                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                      <RefreshCw className="w-2.5 h-2.5 animate-spin" />
+                      Menyambung Ulang...
+                    </span>
+                  )}
+                  {speechStatus === "error" && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-500/15 text-rose-300 border border-rose-500/30">
+                      Transkrip Terhenti (Audio Tetap Direkam)
+                    </span>
+                  )}
                 </div>
-                {liveTranscript && (
-                  <span className="text-[11px] text-emerald-400 font-mono">
-                    {liveTranscript.split(" ").length} kata terdeteksi
-                  </span>
-                )}
+                <div className="flex items-center gap-2">
+                  {recordingStatus === "recording" && (
+                    <button
+                      type="button"
+                      onClick={manualRestartSpeechRecognition}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-medium transition cursor-pointer"
+                      title="Segarkan ulang pendeteksi suara jika transkrip terasa melambat"
+                    >
+                      <RefreshCw className="w-3 h-3 text-emerald-400" />
+                      <span>Sambung Ulang Mic Teks</span>
+                    </button>
+                  )}
+                  {liveTranscript.trim() && (
+                    <span className="text-[11px] text-emerald-400 font-mono">
+                      {liveTranscript.trim().split(/\s+/).length} kata terdeteksi
+                    </span>
+                  )}
+                </div>
               </div>
+              {speechStatusNote && (
+                <p className="text-[11px] text-amber-300/90 mb-2">{speechStatusNote}</p>
+              )}
               <textarea
                 value={liveTranscript}
-                onChange={(e) => setLiveTranscript(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  committedTranscriptRef.current = val;
+                  interimTranscriptRef.current = "";
+                  setLiveTranscript(val);
+                }}
                 placeholder={
                   recordingStatus === "recording"
                     ? "Mendengarkan percakapan rapat... Kata-kata yang diucapkan akan langsung muncul di sini secara otomatis."
                     : "Transkrip percakapan rapat akan otomatis tampil di sini saat merekam, atau Anda bisa mengetik/mengedit catatan tambahan di sini..."
                 }
-                rows={4}
+                rows={5}
                 className="w-full text-xs font-mono bg-slate-900/80 border border-slate-700/60 rounded-lg p-3 text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-emerald-400"
               />
             </div>
